@@ -1,0 +1,13 @@
+{
+  "identifier": "main",
+  "description": "Local Escuchito window events only",
+  "windows": [
+    "main",
+    "compact"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-theme",
+    "core:window:allow-set-background-color"
+  ]
+}

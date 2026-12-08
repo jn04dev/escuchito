@@ -1,0 +1,15 @@
+{
+  "name": "escuchito-desktop",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tauri build",
+    "check": "node ui/lint.mjs",
+    "test": "node --test \"ui/**/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.4"
+  }
+}

@@ -1,0 +1,33 @@
+# Escuchito V2 runtime dependencies. Exact-pinned per the operator package-install rules.
+# Exact-pinned runtime packages; sounddevice provides microphone capture. The old engine's
+# and local summary model's pins were removed once the code that used them was gone.
+#
+# The core's packages are in four files. Build each environment fresh, as a new venv: a venv
+# that already holds a numpy keeps it, and --require-hashes then accepts it as satisfied.
+# Install with the venv's own interpreter, in this order:
+#   1. core/requirements-engine.txt: the engine and speaker packages and numpy, with hashes:
+#        <venv>/bin/python -m pip install --require-hashes --no-deps -r core/requirements-engine.txt
+#   2. core/requirements-test.txt: test-only packages (scipy), with hashes; skip it for the app:
+#        <venv>/bin/python -m pip install --require-hashes --no-deps -r core/requirements-test.txt
+#   3. This file:
+#        <venv>/bin/python -m pip install -r core/requirements.txt
+#   4. core/requirements-build.txt, to freeze the core with build/package_core.py:
+#        <venv>/bin/python -m pip install -r core/requirements-build.txt
+# Install 1 first: numpy is pinned there by hash, to its macosx_14_0 arm64 wheel. Before it
+# freezes anything, build/package_core.py checks the installed versions against these pins
+# and numpy's WHEEL tag against that wheel.
+
+# BLE capture (tasks 19-22, 58)
+bleak==3.0.2
+
+# Mic capture (task 13) - NEW in V2 (pulls CFFI + PortAudio via wheel)
+sounddevice==0.5.5
+
+# The packages bleak and sounddevice pull in, which ship in the app: exact-pinned so
+# build/package_core.py refuses an unexpected version.
+pyobjc-core==12.2.1  # PK-1: bleak's macOS backend
+pyobjc-framework-cocoa==12.2.1  # PK-1: bleak's macOS backend
+pyobjc-framework-corebluetooth==12.2.1  # PK-1: bleak's macOS backend
+pyobjc-framework-libdispatch==12.2.1  # PK-1: bleak's macOS backend
+cffi==2.1.0  # PK-1: sounddevice's C bindings
+pycparser==3.0  # PK-1: cffi's parser

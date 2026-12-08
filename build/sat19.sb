@@ -1,0 +1,31 @@
+;; SAT-19 "Nothing leaves" (plan T0-6): a sandbox profile for the packaged app.
+;;
+;; Everything is allowed except an outbound connection to anything but loopback, and the
+;; name lookups that would lead to one (the mDNSResponder socket). Children the app
+;; starts inherit the profile. XPC services that launchd starts do not: WebKit's helpers
+;; (com.apple.WebKit.WebContent, com.apple.WebKit.Networking, com.apple.WebKit.GPU) run
+;; outside it, so a request from the webview, which leaves through WebKit's networking
+;; process, is not covered by this profile. T0-6's pilot adds one fetch from the webview
+;; to an outside address (ruling C7-R); if it is not blocked, the evidence tool is J9.
+;;
+;;   sandbox-exec -f build/sat19.sb <app executable>                 the app and the processes it starts, blocked (not WebKit's helpers)
+;;   sandbox-exec -D DOWNLOAD=1 -f build/sat19.sb <app executable>   the one user-started download
+;;
+;; With DOWNLOAD=1, https (port 443) and name lookups are allowed too, each "with report".
+;; The core's downloader uses no proxy by design (core/escuchito_core/models/downloader.py),
+;; so the hosts of the download step are not seen by build/sat19_proxy.py.
+;;
+;; Read on macOS 27.2.1 (Apple Silicon): a refused connect fails with EPERM
+;; and a refused lookup fails, but neither a denial nor a reported allow reached the
+;; unified log, with or without (debug deny). Verify in the live sandbox pilot.
+(version 1)
+(debug deny)
+(allow default)
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote unix-socket))
+(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+(if (equal? (param "DOWNLOAD") "1")
+    (begin
+      (allow network-outbound (remote tcp "*:443") (with report))
+      (allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")) (with report))))

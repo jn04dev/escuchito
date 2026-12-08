@@ -1,0 +1,84 @@
+/* Design tokens (UI-15): the palette, type, sizes and motion of the design reference
+   (specs/2026-11-17/design-reference, BRIEF - common.md). Light is the base; the theme
+   controller (theme.js) sets data-theme="dark" on the root for the dark set. Every literal
+   colour of the front end is here; the rest of the CSS names these tokens. css.test.mjs
+   computes the contrast of each text colour on each surface it sits on, in both themes.
+   --ember is decorative only: never a text colour. */
+
+:root {
+  color-scheme: light;
+
+  --bg: #F5F1E9;
+  --sidebar: #EDE7DC;
+  --surface: #FCFAF6;
+  --line: #DDD5C6;
+  --ink: #211C17;
+  --muted: #5B5348;
+  --accent: #8C5015;
+  --accent-fill: #A5611F;
+  --on-accent: #FFFFFF;
+  --ember: #C4863B;
+  --dusk: #44606C;
+  --ok: #4D6A37;
+  --danger: #A2432C;
+  --danger-fill: #A2432C;
+  --on-danger: #FFFFFF;
+  --danger-tint: #F8E5DF;
+  --warning: #845A0A;
+  --warning-tint: #F7EBCF;
+  --focus: #8C5015;
+  --selection: #EAD3B6;
+  --shadow: #211C17;
+
+  --font-serif: "Iowan Old Style", Palatino, Georgia, serif;
+  --font-sans: -apple-system, system-ui, "Helvetica Neue", sans-serif;
+  --text-small: 12px;
+  --text-body: 14px;
+  --text-large: 17px;
+  --text-title: 22px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --radius-small: 6px;
+  --radius: 10px;
+  --radius-large: 14px;
+
+  --sidebar-width: 250px;
+  --topbar-height: 56px;
+  --reader-width: 62%;
+  --control-height: 32px;
+
+  --motion-fast: 120ms;
+  --motion-slide: 220ms;
+  --easing: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #1A1714;
+  --sidebar: #211D19;
+  --surface: #27221C;
+  --line: #3A342D;
+  --ink: #EDE7DC;
+  --muted: #BDB4A6;
+  --accent: #E3B076;
+  --accent-fill: #D08F42;
+  --on-accent: #1A1714;
+  --ember: #C4863B;
+  --dusk: #9DB8C4;
+  --ok: #A9C68E;
+  --danger: #F0A08A;
+  --danger-fill: #E08A72;
+  --on-danger: #1A1714;
+  --danger-tint: #3B231C;
+  --warning: #E6BE73;
+  --warning-tint: #342A17;
+  --focus: #E3B076;
+  --selection: #5A4127;
+  --shadow: #000000;
+}

@@ -1,0 +1,34 @@
+/* The shell's own styles: the global banners (banner.js). A banner is a tinted strip with its
+   icon, its words and at most one action; no coloured side rule (the design reference's rule).
+   Text is ink on the tint; the icon takes the tone's colour. css.test.mjs checks both pairs. */
+
+.banner {
+  display: flex; align-items: center; gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  color: var(--ink);
+}
+.banner-danger { background: var(--danger-tint); }
+.banner-warning { background: var(--warning-tint); }
+.banner-icon { display: inline-flex; flex: none; }
+.banner-danger .banner-icon { color: var(--danger); }
+.banner-warning .banner-icon { color: var(--warning); }
+.banner-icon .icon { width: 22px; height: 22px; }
+.banner-text { flex: 1; min-width: 0; }
+.banner-title { font-weight: 600; }
+.banner-body { color: var(--ink); }
+.banner-detail { margin-top: var(--space-1); color: var(--muted); font-size: var(--text-small); }
+.banner-action { flex: none; }
+
+.update-pill {
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border-color: transparent;
+  border-radius: 999px;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: var(--text-small);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.update-pill[hidden] { display: none; }

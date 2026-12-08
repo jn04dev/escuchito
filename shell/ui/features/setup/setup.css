@@ -1,0 +1,103 @@
+/* The setup feature's styles (L22): first-run setup, the one-time notice of 1.0.0 and Health
+   Check. Here and nowhere else (plan 6.1). Colours are tokens of css/tokens.css only;
+   setup-css.test.mjs computes each text colour on its background in both themes. No rule
+   stops text being selected. */
+
+/* First-run setup: one column, a card per step. */
+.setup {
+  display: grid; gap: var(--space-4);
+  max-width: 680px; margin: 0 auto; padding-top: var(--space-4);
+}
+.setup-head { display: grid; gap: var(--space-2); }
+.setup-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.setup-eyebrow { color: var(--muted); font-size: var(--text-small); letter-spacing: 0.06em; text-transform: uppercase; }
+.setup-head h1 { font-size: var(--text-title); }
+.setup-intro { color: var(--muted); max-width: 60ch; }
+
+.setup-language { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius-small); }
+.setup-language-choice {
+  min-height: 26px; padding: 0 var(--space-3);
+  border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.setup-language-choice[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; }
+
+.setup-progress { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.setup-progress li { height: 4px; border-radius: 2px; background: var(--line); }
+.setup-progress li.is-done { background: var(--accent-fill); }
+
+.setup-card {
+  display: grid; gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--line); border-radius: var(--radius-large);
+  background: var(--surface); color: var(--ink);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow) 6%, transparent);
+}
+.setup-count { color: var(--muted); font-size: var(--text-small); }
+.setup-step-title { font-size: var(--text-large); }
+.setup-body { display: grid; gap: var(--space-3); }
+.setup-body p { max-width: 62ch; }
+.setup-check { display: flex; align-items: flex-start; gap: var(--space-2); cursor: pointer; }
+.setup-check input { margin-top: 3px; accent-color: var(--accent-fill); }
+.setup-problem { color: var(--danger); }
+.setup-hint { color: var(--muted); font-size: var(--text-small); }
+
+.setup-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.setup-choice {
+  display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--bg); color: var(--ink); text-align: left; cursor: pointer;
+}
+.setup-choice:hover { border-color: var(--muted); }
+.setup-choice[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.setup-choice-help { color: var(--muted); font-size: var(--text-small); }
+
+.setup-folder { display: flex; gap: var(--space-2); }
+.setup-folder input { flex: 1; min-width: 0; }
+.setup-embed:empty { display: none; }
+
+.setup-nav {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  padding-top: var(--space-3); border-top: 1px solid var(--line);
+}
+.setup-finish { display: flex; gap: var(--space-2); margin-left: auto; }
+
+/* The one-time notice is a sheet (ui/sheet.js); its paragraphs are spaced. */
+.setup-notice .sheet-body { display: grid; gap: var(--space-3); }
+
+/* Health Check */
+.health { display: grid; gap: var(--space-3); max-width: 780px; margin: 0 auto; padding-top: var(--space-2); }
+.health-head { display: flex; align-items: center; gap: var(--space-2); }
+.health-head h1 { font-size: var(--text-title); }
+.health-overview { font-size: var(--text-large); }
+.health-intro { color: var(--muted); max-width: 64ch; }
+.health > .button { justify-self: start; }
+.health-state { color: var(--muted); font-size: var(--text-small); }
+.health-state:empty { display: none; }
+.health-problem { color: var(--danger); }
+
+.health-rows { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.health-row {
+  display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: start; gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink);
+}
+.health-status {
+  justify-self: start; padding: 2px var(--space-2); border-radius: var(--radius-small);
+  font-size: var(--text-small); font-weight: 600;
+}
+.health-status-ok { color: var(--ok); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.health-status-warning { color: var(--warning); background: var(--warning-tint); }
+.health-status-error { color: var(--danger); background: var(--danger-tint); }
+.health-text { display: grid; gap: var(--space-1); min-width: 0; }
+.health-name { font-weight: 600; }
+.health-help { color: var(--muted); }
+.health-detail { color: var(--muted); font-size: var(--text-small); overflow-wrap: anywhere; }
+.health-text > .button { justify-self: start; margin-top: var(--space-1); }
+.health-details summary { color: var(--accent); cursor: pointer; font-size: var(--text-small); width: max-content; }
+.health-details p { color: var(--muted); font-size: var(--text-small); overflow-wrap: anywhere; }
+.health-id { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+@media (max-width: 1100px) {
+  .health-row { grid-template-columns: 120px minmax(0, 1fr); }
+}

@@ -1,0 +1,9 @@
+# Build-time dependencies for freezing the Escuchito core (plan task 2).
+# Exact-pinned per the operator package-install rules. Installed fourth, into the same venv
+# as the core's other files: core/requirements.txt gives the order.
+pyinstaller==6.21.0
+altgraph==0.17.5
+macholib==1.16.4
+pyinstaller-hooks-contrib==2026.6
+packaging==26.3
+setuptools==84.2.1

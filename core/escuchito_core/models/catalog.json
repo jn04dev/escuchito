@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "read_on": "2026-11-20",
+  "models": [
+    {
+      "id": "parakeet-ultra-Q8_0",
+      "kind": "speech",
+      "name": "Parakeet Ultra (Q8_0)",
+      "host": "huggingface.co",
+      "delivery_hosts": [
+        "us.aws.cdn.hf.co"
+      ],
+      "repository": "handy-computer/parakeet-ultra-gguf",
+      "revision": "a1539be1b849ea7463b88343e5277b373d0c4ea9",
+      "file": "parakeet-ultra-Q8_0.gguf",
+      "url": "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf",
+      "size": 740363168,
+      "sha256": "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
+      "licence": "CC-BY-4.0",
+      "notice": "Parakeet Ultra by Moondream, post-trained from NVIDIA parakeet-tdt-0.6b-v3; GGUF conversion by handy-computer (see NOTICE). Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ . Provided as is, without warranties.",
+      "archive": false,
+      "shared_cache": true
+    },
+    {
+      "id": "sherpa-onnx-pyannote-segmentation-3-0",
+      "kind": "segmentation",
+      "name": "pyannote segmentation 3.0",
+      "host": "github.com",
+      "delivery_hosts": [
+        "release-assets.githubusercontent.com"
+      ],
+      "repository": "k2-fsa/sherpa-onnx",
+      "release": "speaker-segmentation-models",
+      "file": "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+      "size": 6958444,
+      "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+      "licence": "MIT",
+      "notice": "pyannote segmentation-3.0, ONNX conversion by k2-fsa/sherpa-onnx.\n\nMIT License\n\nCopyright (c) 2022 CNRS\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
+      "archive": true,
+      "extract": {
+        "use": "model.onnx",
+        "files": [
+          {
+            "member": "sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
+            "size": 5992913,
+            "sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"
+          },
+          {
+            "member": "sherpa-onnx-pyannote-segmentation-3-0/LICENSE",
+            "size": 1061,
+            "sha256": "14d7016ad68e7394d6e6b78d96cc2ae431c905287b89674cfdf021e79e62b8ba"
+          }
+        ]
+      }
+    },
+    {
+      "id": "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced",
+      "kind": "voiceprint",
+      "name": "3D-Speaker CAM++",
+      "host": "github.com",
+      "delivery_hosts": [
+        "release-assets.githubusercontent.com"
+      ],
+      "repository": "k2-fsa/sherpa-onnx",
+      "release": "speaker-recongition-models",
+      "file": "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+      "size": 28281165,
+      "sha256": "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+      "licence": "Apache-2.0",
+      "notice": "CAM++ (iic/speech_campplus_sv_zh_en_16k-common_advanced, 3D-Speaker / Alibaba DAMO Academy), ONNX export by k2-fsa/sherpa-onnx. Licensed under the Apache License 2.0.",
+      "archive": false
+    }
+  ],
+  "obsolete": [
+    "mlx-community/whisper-large-v3-turbo",
+    "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+  ]
+}

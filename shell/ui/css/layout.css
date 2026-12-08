@@ -1,0 +1,95 @@
+/* The layout of UI-1, usable from 960 by 600 up (UI-16): a 250 px sidebar (the wordmark, the
+   month calendar, and at its foot the pendant status and the record mark); the main area with
+   the top bar (search, theme button, three-dots menu), the global banners, and the content:
+   the main column (People, Voices to name, Recent) or a page (Settings, Deleted, Health
+   Check), with the reader sliding over the right 62% of it. Each named region is a slot a
+   feature mounts into (features/shell/layout.js). */
+
+.app {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.sidebar {
+  display: flex; flex-direction: column; min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  border-right: 1px solid var(--line);
+  background: var(--sidebar);
+}
+.wordmark {
+  display: flex; align-items: center; gap: var(--space-2); flex: none;
+  height: var(--topbar-height); padding: 0 var(--space-5);
+  color: var(--ink); font-family: var(--font-serif); font-size: var(--text-large); letter-spacing: 0.01em;
+}
+.wordmark-mark { display: inline-flex; width: 26px; height: 24px; color: var(--ember); }
+.wordmark-mark svg { width: 100%; height: 100%; }
+.sidebar-calendar { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: var(--space-2) var(--space-4); }
+.sidebar-foot { flex: none; border-top: 1px solid var(--line); padding: var(--space-3) var(--space-4); }
+.sidebar-foot:empty { display: none; }
+
+.main-area {
+  display: grid;
+  grid-template-rows: var(--topbar-height) auto minmax(0, 1fr);
+  min-width: 0; min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.topbar {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 0 var(--space-4) 0 var(--space-5);
+  border-bottom: 1px solid var(--line);
+}
+.topbar-search { flex: 1; min-width: 0; max-width: 620px; display: flex; align-items: center; position: relative; }
+.topbar-search .icon { position: absolute; left: 10px; color: var(--muted); pointer-events: none; }
+.topbar-search input[type="search"] { width: 100%; padding-left: 34px; }
+.topbar-actions { display: flex; align-items: center; gap: var(--space-1); margin-left: auto; }
+
+.banners { display: grid; gap: var(--space-2); padding: 0 var(--space-5); }
+.banners:not(:empty) { padding-top: var(--space-3); }
+
+.content { position: relative; min-height: 0; overflow: hidden; overscroll-behavior: none; }
+.main-column, .page {
+  height: 100%; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  padding: var(--space-4) var(--space-5) var(--space-6);
+}
+.main-column { display: grid; align-content: start; gap: var(--space-5); }
+.main-column > :empty { display: none; }
+.app[data-searching] [data-slot="people"],
+.app[data-searching] [data-slot="voices"] { display: none; }
+
+.reader-layer {
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 10;
+  width: var(--reader-width);
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: -16px 0 40px color-mix(in srgb, var(--shadow) 18%, transparent);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform var(--motion-slide) var(--easing), visibility 0s linear var(--motion-slide);
+}
+.app[data-reader-open] .reader-layer {
+  transform: none;
+  visibility: visible;
+  transition: transform var(--motion-slide) var(--easing), visibility 0s;
+}
+
+.toasts {
+  position: fixed; left: 50%; bottom: var(--space-5); z-index: 50;
+  display: grid; gap: var(--space-2); justify-items: center;
+  transform: translateX(-50%);
+}
+.layers { position: fixed; inset: 0 auto auto 0; z-index: 30; }
+
+/* A narrow window (960 wide, the smallest UI-16 allows): tighter gutters. */
+@media (max-width: 1100px) {
+  .topbar { padding-left: var(--space-4); }
+  .banners { padding: 0 var(--space-4); }
+  .main-column, .page { padding: var(--space-3) var(--space-4) var(--space-5); }
+}

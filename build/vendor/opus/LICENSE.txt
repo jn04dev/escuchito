@@ -1,0 +1,10 @@
+libopus 1.6.1
+
+Copyright (c) 2012 Xiph.Org Foundation
+
+Opus is distributed under the BSD 3-Clause License. The complete license text
+is available at https://www.opus-codec.org/license/ and in the upstream source
+distribution.
+
+Source: https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.6.1.tar.gz
+SHA256: 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1

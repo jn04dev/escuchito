@@ -1,0 +1,1 @@
+CAM++ (iic/speech_campplus_sv_zh_en_16k-common_advanced, 3D-Speaker / Alibaba DAMO Academy), ONNX export by k2-fsa/sherpa-onnx. Licensed under the Apache License 2.0.

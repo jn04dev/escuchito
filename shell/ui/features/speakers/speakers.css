@@ -1,0 +1,115 @@
+/* The speakers feature's styles (L19): the reader's speaker row and turn action, Voices to
+   name and People on the home screen. Here and nowhere else (plan 6.1). Colours are tokens
+   only (css/tokens.css); every text colour sits on a surface css.test.mjs or
+   speakers-css.test.mjs checks at 4.5:1 in both themes. Text stays selectable. */
+
+/* Headings of the home screen's two sections */
+.speakers-heading {
+  display: flex; align-items: baseline; gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  font-size: var(--text-large);
+}
+.speakers-count { font-family: var(--font-sans); font-size: var(--text-small); font-weight: 400; color: var(--muted); }
+
+/* Buttons that read as links: Open recording, Dismiss, Show all */
+.link-button {
+  padding: 0; border: 0; background: transparent; cursor: pointer;
+  color: var(--accent); font-size: var(--text-small);
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.link-button:hover { color: var(--ink); }
+
+/* The reader's speaker row (UI-6) */
+.speaker-row { display: grid; gap: var(--space-2); justify-items: start; }
+.speaker-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); }
+.speaker-chips { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.speaker-chip {
+  display: grid; gap: var(--space-1);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-1);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--bg);
+}
+.speaker-chip-main { display: flex; align-items: center; gap: var(--space-1); }
+.speaker-name {
+  padding: 2px var(--space-1); border: 0; border-radius: var(--radius-small);
+  background: transparent; color: var(--ink); font-weight: 600; cursor: pointer;
+}
+.speaker-name:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+.speaker-name:disabled { cursor: default; }
+.speaker-talk { color: var(--muted); font-size: var(--text-small); white-space: nowrap; }
+.speaker-actions { width: 26px; height: 26px; }
+.speaker-undo { gap: var(--space-1); padding: 0 var(--space-3); }
+.speaker-undo .icon { width: 16px; height: 16px; }
+
+/* A clip button: the accent's colour, filled while it plays */
+.clip-button { width: 28px; height: 28px; border-radius: 50%; color: var(--accent); }
+.clip-button .icon { width: 16px; height: 16px; }
+.clip-button[aria-pressed="true"] { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
+.clip-button:disabled { color: var(--muted); opacity: 0.6; cursor: default; }
+.clip-button:disabled:hover { background: transparent; border-color: transparent; }
+
+/* "Sounds like" with Yes and Not them (SPK-10) */
+.speaker-offer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 0 var(--space-1) var(--space-1); }
+.speaker-offer-text { color: var(--dusk); font-size: var(--text-small); }
+.speaker-offer-actions { display: inline-flex; gap: var(--space-1); }
+.speaker-offer .button { min-height: 24px; padding: 0 var(--space-2); font-size: var(--text-small); }
+
+/* The name field with the known names offered (SPK-6): the offers open in the flow, so a
+   scrolling strip never clips them */
+.name-field { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
+.name-field input[type="text"] { flex: 1 1 6.5em; min-width: 0; }
+.name-field-actions { display: inline-flex; flex: none; gap: var(--space-1); }
+.name-field-actions .button { min-height: 28px; padding: 0 var(--space-3); white-space: nowrap; }
+.name-options {
+  flex-basis: 100%; margin: 0; padding: var(--space-1); list-style: none;
+  border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--surface);
+}
+.name-option { padding: var(--space-1) var(--space-2); border-radius: var(--radius-small); color: var(--ink); cursor: pointer; }
+.name-option:hover, .name-option[aria-selected="true"] { background: var(--selection); }
+.field-error { flex-basis: 100%; color: var(--danger); font-size: var(--text-small); }
+
+/* The turn action (SPK-7) */
+.turn-move { width: 26px; height: 26px; }
+.turn-move .icon { width: 16px; height: 16px; }
+
+/* Voices to name (SPK-11, SPK-12): one strip of cards, so Recent stays in view. Its slot is a
+   grid item of the main column, which by default grows to its content's full width: held to
+   the column, only the strip scrolls sideways, never the whole column (seen in the proof at
+   960 wide). */
+[data-slot="voices"] { min-width: 0; }
+.voices-done { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); color: var(--ink); }
+.voice-cards {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(275px, 295px); gap: var(--space-3);
+  margin: 0; padding: 0 0 var(--space-2); list-style: none;
+  overflow-x: auto; scroll-snap-type: x proximity; overscroll-behavior-x: contain;
+}
+.voice-card {
+  display: grid; align-content: start; gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line); border-radius: var(--radius-large);
+  background: var(--surface);
+  scroll-snap-align: start;
+}
+.voice-head { display: flex; align-items: flex-start; gap: var(--space-2); }
+.voice-what { display: grid; min-width: 0; }
+.voice-speaker { font-weight: 600; }
+.voice-when, .voice-talk { color: var(--muted); font-size: var(--text-small); }
+.voice-foot { display: flex; justify-content: space-between; gap: var(--space-2); }
+.voice-dismiss { color: var(--muted); }
+.voices-more { margin-top: var(--space-2); }
+
+/* People (SPK-8) */
+.people { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.person {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface);
+}
+.person-renaming { padding: var(--space-2); }
+.person-text { display: grid; min-width: 0; }
+.person-name { font-weight: 600; }
+.person-count, .person-voices { color: var(--muted); font-size: var(--text-small); }
+.person-voices:empty { display: none; }
+.person-actions { width: 28px; height: 28px; }
+.people-all { margin-top: var(--space-2); }

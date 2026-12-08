@@ -1,0 +1,1 @@
+Parakeet Ultra by Moondream, post-trained from NVIDIA parakeet-tdt-0.6b-v3; GGUF conversion by handy-computer (see NOTICE). Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ . Provided as is, without warranties.

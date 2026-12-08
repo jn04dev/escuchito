@@ -1,0 +1,4 @@
+libopus 1.6.1
+Architecture: arm64
+Source package: Homebrew bottle, formula opus 1.6.1
+Runtime install name: @rpath/libopus.dylib

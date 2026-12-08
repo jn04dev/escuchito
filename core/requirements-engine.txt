@@ -1,0 +1,18 @@
+# Escuchito engine and speaker packages, and numpy (PKG-1). Shipped in the app.
+# Exact-pinned with recorded hashes (arm64 macOS wheels).
+# Each hash names the one arm64 wheel allowed; for numpy, the smaller of its two Apple
+# Silicon builds (macosx_14_0). Install with hashes and without dependencies:
+#   <venv>/bin/python -m pip install --require-hashes --no-deps -r core/requirements-engine.txt
+# transcribe-cpp requires only transcribe-cpp-native 0.4.2; sherpa-onnx requires only
+# sherpa-onnx-core 2.0.1; neither native package requires anything.
+
+transcribe-cpp==0.4.2 \
+    --hash=sha256:dbbdef5febf1f786730ef1bb038f732cd2264b544aa1177ff335ef061741bb2e
+transcribe-cpp-native==0.4.2 \
+    --hash=sha256:23e015303788951042a0a9c325be83618dee9bfd239432147e25b725b83034f0
+sherpa-onnx==2.0.1 \
+    --hash=sha256:89841ea2b253275f11135a232b671123f46a145536d82bf66cf07087fd93a4d1
+sherpa-onnx-core==2.0.1 \
+    --hash=sha256:82ab505a835e616f568ba6804555969e1b5699341d2b18eb27f0083b068b61ff
+numpy==2.4.6 \
+    --hash=sha256:3213d622a0283a39a93d188f3cf72b26862df52fbb4ca3697f51705016523d41

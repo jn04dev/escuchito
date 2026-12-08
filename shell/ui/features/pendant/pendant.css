@@ -1,0 +1,139 @@
+/* The pendant feature's styles (L21): here and nowhere else (plan 6.1). Colours are tokens
+   only (css/tokens.css), each text colour on a surface css.test.mjs holds to 4.5:1: ink and
+   muted on the sidebar, the surface and the tints. --ember marks the record mark's glyph
+   and never text. Nothing here stops text from being selected. */
+
+/* The sidebar's foot: warnings, the pendant's card, the record control, import. */
+.sidebar-foot { display: grid; gap: var(--space-3); }
+
+.pendant-card { display: grid; gap: var(--space-1); }
+.pendant-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.pendant-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line); box-shadow: 0 0 0 1px var(--muted) inset; }
+.pendant-dot[data-presence="connected"] { background: var(--ok); box-shadow: none; }
+.pendant-dot[data-presence="unavailable"] { background: var(--danger); box-shadow: none; }
+.pendant-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-serif); font-size: var(--text-body); font-weight: 600; }
+.pendant-presence { flex: none; color: var(--muted); font-size: var(--text-small); }
+.pendant-readings { display: flex; flex-wrap: wrap; column-gap: var(--space-2); row-gap: 2px; color: var(--muted); font-size: var(--text-small); }
+.pendant-reading + .pendant-reading::before { content: "·"; margin-right: var(--space-2); }
+.pendant-reading.is-stale { opacity: 0.72; font-style: italic; }
+.sidebar-foot .pendant-readings { display: grid; }
+.sidebar-foot .pendant-reading + .pendant-reading::before { content: none; }
+.pendant-activity, .pendant-pairing { color: var(--muted); font-size: var(--text-small); }
+.pendant-activity strong, .pendant-pairing strong { color: var(--ink); font-weight: 600; }
+.pendant-activity[data-active] strong { color: var(--accent); }
+.pendant-pairing .pendant-hint { display: block; margin-top: 2px; }
+.pendant-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-1); }
+.sidebar-foot .pendant-actions .button { min-height: 28px; padding: 0 var(--space-3); font-size: var(--text-small); }
+.sidebar-foot .pendant-actions .icon-button { width: 28px; height: 28px; margin-left: auto; }
+.pendant-pair { justify-self: start; }
+
+/* The record control: the Escuchito mark is the button. */
+.pendant-record { display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.record-row { display: flex; align-items: center; gap: var(--space-3); }
+.record-mark {
+  flex: none; display: grid; place-items: center; width: 52px; height: 52px; padding: 0;
+  border: 1.5px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); cursor: pointer;
+  transition: border-color var(--motion-fast) var(--easing), color var(--motion-fast) var(--easing);
+}
+.record-mark:hover { border-color: var(--accent); color: var(--accent); }
+.record-mark:disabled { opacity: 0.55; cursor: default; }
+.record-mark-glyph { width: 26px; height: 24px; }
+.record-mark[data-state="recording"], .record-mark[data-state="paused"] { border-color: var(--ember); }
+.record-mark[data-state="recording"] .record-mark-glyph path, .record-mark[data-state="paused"] .record-mark-glyph path { fill: var(--ember); }
+.record-mark[data-state="recording"] { animation: pendant-breathe 1.9s ease-in-out infinite; }
+@keyframes pendant-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ember) 30%, transparent); }
+  50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--ember) 30%, transparent); }
+}
+.record-text { display: grid; min-width: 0; justify-items: start; }
+.record-state { font-weight: 600; }
+.record-timer { font-variant-numeric: tabular-nums; font-size: var(--text-large); line-height: 1.2; }
+.record-source {
+  max-width: 100%; padding: 0; border: 0; background: none; color: var(--muted); font-size: var(--text-small);
+  text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer;
+}
+.record-source:disabled { text-decoration: none; cursor: default; }
+.record-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1); }
+.record-actions .button { min-height: 28px; padding: 0 var(--space-1); font-size: var(--text-small); }
+
+/* Import, and the target shown while files are dragged over the window. */
+.pendant-import {
+  display: inline-flex; align-items: center; gap: var(--space-2); justify-self: start; padding: 2px 0;
+  border: 0; background: none; color: var(--muted); font-size: var(--text-small); cursor: pointer;
+}
+.pendant-import:hover { color: var(--ink); }
+.pendant-import:disabled { opacity: 0.55; cursor: default; }
+.pendant-import-icon { display: inline-flex; }
+.pendant-import-icon .icon { width: 16px; height: 16px; }
+.pendant-drop {
+  position: fixed; inset: var(--space-3); z-index: 60; display: grid; place-items: center; pointer-events: none;
+  border: 2px dashed var(--accent); border-radius: var(--radius-large);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--ink); font-family: var(--font-serif); font-size: var(--text-title);
+}
+
+/* Warnings at the foot: a tinted strip, ink on the tint, no coloured side rule. */
+/* Several at once scroll among themselves, so the card and the mark stay in a 600-high window. */
+.pendant-warnings { display: grid; gap: var(--space-2); max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; }
+.pendant-warnings:empty { display: none; }
+.pendant-warning { display: flex; align-items: flex-start; gap: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border-radius: var(--radius); color: var(--ink); font-size: var(--text-small); }
+.pendant-warning-warning { background: var(--warning-tint); }
+.pendant-warning-danger { background: var(--danger-tint); }
+.pendant-warning-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.pendant-warning-title { font-weight: 600; }
+.pendant-warning-limit { color: var(--ink); font-weight: 600; }
+.pendant-warning .icon-button { flex: none; width: 24px; height: 24px; color: var(--ink); }
+.pendant-warning .icon-button .icon { width: 14px; height: 14px; }
+.pendant-alarm .sheet-body p + p { margin-top: var(--space-2); }
+.pendant-alarm-icon { display: flex; margin-bottom: var(--space-2); color: var(--danger); }
+.pendant-alarm-icon .icon { width: 28px; height: 28px; }
+
+/* Settings' Pendant section and the setup step. */
+.pendant-settings { display: grid; gap: var(--space-4); max-width: 640px; }
+.pendant-panel { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-large); background: var(--surface); }
+.pendant-panel-part:empty { display: none; }
+.pendant-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+.pendant-panel-title { font-size: var(--text-large); }
+.pendant-recognised .pendant-panel-title { font-size: var(--text-body); }
+.pendant-panel .pendant-readings, .pendant-panel .pendant-activity, .pendant-panel .pendant-pairing { font-size: var(--text-body); }
+.pendant-hint { color: var(--muted); font-size: var(--text-small); }
+.pendant-warning-line, .pendant-confirm .pendant-warning, .sheet .pendant-warning, .pendant-panel .pendant-warning { padding: var(--space-2) var(--space-3); border-radius: var(--radius-small); background: var(--warning-tint); color: var(--ink); }
+.pendant-instructions { color: var(--muted); }
+.pendant-disclosure {
+  justify-self: start; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer;
+}
+.pendant-disclosure::after { content: " ▸"; }
+.pendant-disclosure[aria-expanded="true"]::after { content: " ▾"; }
+.pendant-details { display: grid; justify-items: start; gap: var(--space-2); padding-left: var(--space-3); border-left: 1px solid var(--line); }
+.pendant-details > * { justify-self: stretch; }
+.pendant-details > .button { justify-self: start; }
+.pendant-rows { display: grid; gap: 2px; margin: 0; }
+.pendant-row { display: grid; grid-template-columns: minmax(120px, 40%) 1fr; gap: var(--space-3); }
+.pendant-row dt { color: var(--muted); }
+.pendant-row dd { margin: 0; overflow-wrap: anywhere; }
+.pendant-panel-main { display: grid; gap: var(--space-2); }
+.pendant-empty { display: grid; gap: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.pendant-recognised .pendant-empty { padding-top: var(--space-2); }
+.pendant-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.pendant-recognised { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-top: 1px solid var(--line); }
+.pendant-services, .pendant-candidates { display: grid; gap: var(--space-1); margin: 0; padding-left: var(--space-4); }
+.pendant-candidates li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.pendant-services code, .pendant-candidates code { font-size: var(--text-small); overflow-wrap: anywhere; }
+.pendant-switch { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; cursor: pointer; }
+.pendant-switch input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-fill); }
+.pendant-save { color: var(--muted); font-size: var(--text-small); }
+.pendant-save:empty { display: none; }
+.pendant-save.is-failed { color: var(--danger); }
+.pendant-step { display: grid; gap: var(--space-3); max-width: 560px; }
+.pendant-paired { font-weight: 600; }
+.pendant-confirm { display: grid; gap: var(--space-2); }
+.pendant-field { display: block; margin-bottom: var(--space-1); font-weight: 600; }
+.sheet input[data-nickname] { width: 100%; }
+.sheet .pendant-hint { margin-top: var(--space-2); }
+.sheet .pendant-instructions, .sheet .pendant-warning + .pendant-hint { margin-top: var(--space-2); }
+[data-recognise]:empty { display: none; }
+
+/* A narrow window (960 wide): the foot keeps its controls on one line each. */
+@media (max-width: 1100px) {
+  .record-mark { width: 46px; height: 46px; }
+}

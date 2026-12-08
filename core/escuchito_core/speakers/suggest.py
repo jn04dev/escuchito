@@ -1,0 +1,87 @@
+"""Name suggestions: "Sounds like <name>" (SPK-10; spec section 2; OD-5).
+
+THE RULE (``choose``). An unnamed speaker's voiceprint is compared with each person's
+stored voiceprints made by the current voiceprint model; a person's score is the highest
+of them (cosine similarity of unit-length 3D-Speaker voiceprints). A suggestion is offered
+only when the best person scores at least ``constants.SUGGEST_MIN_SCORE`` (0.46) and beats
+the second-best person by at least ``constants.SUGGEST_MIN_MARGIN`` (0.38); with only one
+person, the margin test is passed. Both values are lane L11's, in ``constants``, read
+here and never copied. A pair the user answered **Not them** is never offered again, and
+the rule is not re-run without that person: a rejected best person still counts as the
+second best of any other.
+
+Every comparison of two voices goes through ``similarity``, the one function that
+compares, so a test can prove none runs while the switch is off (SPK-9, SAT-12).
+
+THE ROWS (``speaker_suggestions``). ``offered`` until answered; **Yes** makes it
+``accepted`` and names the speaker (``edits``); **Not them** makes it ``rejected``. A
+suggestion never names anyone by itself. While the switch is off nothing is shown or
+answered, and the rows stay, so turning it on again shows them again (SAT-12).
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+import numpy as np
+
+from . import constants
+
+MODEL = constants.VOICEPRINT_MODEL_ID
+
+
+def similarity(a, b) -> float:
+    """The cosine similarity of two unit-length voiceprints: the one comparison of two
+    voices in the app (see the module docstring)."""
+    return float(np.dot(np.asarray(a, np.float32), np.asarray(b, np.float32)))
+
+
+def choose(vector, prints: dict) -> Optional[tuple]:
+    """``(person id, score)`` to suggest for a voice with voiceprint ``vector``, or None.
+    ``prints``: ``{person id: [voiceprint, ...]}`` of the current model."""
+    scores = sorted(((max(similarity(vector, p) for p in vs), pid) for pid, vs in prints.items() if vs),
+                    reverse=True)
+    if not scores:
+        return None
+    best, person = scores[0]
+    if best < constants.SUGGEST_MIN_SCORE:
+        return None
+    if len(scores) > 1 and best - scores[1][0] < constants.SUGGEST_MIN_MARGIN:
+        return None
+    return person, best
+
+
+def shown(conn, *, session_id: Optional[int] = None, speaker_ids=None) -> dict:
+    """``{speaker id: {"person_id", "name", "score"}}``: the offer shown for each unnamed
+    speaker of ``session_id`` (or of ``speaker_ids``) that has one. An offer is shown only
+    while its person has a voiceprint of the current model. Call it only while the switch
+    is on."""
+    if session_id is not None:
+        where, args = "k.session_id = ?", [session_id]
+    else:
+        ids = [int(k) for k in speaker_ids or ()]
+        if not ids:
+            return {}
+        where, args = f"k.id IN ({','.join('?' * len(ids))})", ids
+    out: dict = {}
+    for r in conn.execute(
+            "SELECT g.speaker_id, g.person_id, p.name, g.score FROM speaker_suggestions g "
+            "JOIN speakers k ON k.id = g.speaker_id JOIN people p ON p.id = g.person_id "
+            "WHERE g.state = 'offered' AND k.person_id IS NULL AND k.merged_into IS NULL "
+            "AND EXISTS (SELECT 1 FROM voiceprints v WHERE v.person_id = g.person_id AND v.model = ?) "
+            f"AND {where} ORDER BY g.speaker_id, g.score DESC, g.person_id", [MODEL, *args]):
+        out.setdefault(int(r[0]), {"person_id": int(r[1]), "name": r[2], "score": float(r[3])})
+    return out
+
+
+def record(conn, speaker_id: int, choice, *, now: str) -> None:
+    """Store the step's ``choice`` (``choose``'s answer) for an unnamed speaker: offer it,
+    or update the score of the same offer, and withdraw any other offer. A pair already
+    answered (``accepted``, ``rejected``) is left as it is: **Not them** is remembered."""
+    person = None if choice is None else choice[0]
+    conn.execute("DELETE FROM speaker_suggestions WHERE speaker_id = ? AND state = 'offered' "
+                 "AND person_id IS NOT ?", (speaker_id, person))
+    if choice is not None:
+        conn.execute("INSERT INTO speaker_suggestions(speaker_id, person_id, score, state, created_at) "
+                     "VALUES (?, ?, ?, 'offered', ?) ON CONFLICT(speaker_id, person_id) "
+                     "DO UPDATE SET score = excluded.score WHERE state = 'offered'",
+                     (speaker_id, person, round(float(choice[1]), 4), now))

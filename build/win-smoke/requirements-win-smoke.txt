@@ -1,0 +1,7 @@
+# Escuchito V2 — Windows x64 build-smoke deps (PL task 10). Exact-pinned.
+# Runs only on the ephemeral windows-latest CI runner, never on a dev machine.
+# bleak/sounddevice versions are spec-sourced (RE - V2 Fork - Cross-Platform Capture and Runtime, 2026-07-13).
+# bleak pulls its own pinned winrt-Windows.* projections transitively (the WinRT backend).
+bleak==3.0.2
+sounddevice==0.5.5
+pyinstaller==6.21.0

@@ -1,0 +1,54 @@
+# Captured data and secrets NEVER belong in the repo
+*.wav
+*.opus
+*.omiopus
+*.db
+*.db-wal
+*.db-shm
+audio/
+state/
+quarantine/
+*.key
+*.sec
+minisign*.key
+keys/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+core/dist/
+core/build/
+
+# Rust / Tauri
+shell/src-tauri/target/
+target/
+
+# Node
+node_modules/
+shell/dist/
+
+# Packaging outputs
+dist/
+build/out/
+*.dmg
+*.exe
+*.app/
+
+# Vendored binaries are fetched by build scripts, not committed
+build/vendor/*/bin/
+build/vendor/*/*.dll
+build/vendor/*/*.dylib
+
+# OS
+.DS_Store
+
+# Reproducible third-party source builds
+build/vendor/ffmpeg/src/
+build/vendor/ffmpeg/*.tar.*
+build/vendor/ffmpeg/build/
+
+# The summary helper package_core.py builds where a run from source looks for it (review.py)
+build/escuchito-summarize

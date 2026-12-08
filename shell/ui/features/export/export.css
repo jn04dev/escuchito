@@ -1,0 +1,25 @@
+/* The export sheet's styles (L18): here and nowhere else (plan 6.1). The sheet itself is the
+   shared one (ui/sheet.js, css/base.css); this styles its body. Colours are tokens only. */
+
+.export-choices { display: grid; gap: var(--space-3); }
+.export-formats { display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0; }
+.export-formats legend { margin-bottom: var(--space-1); padding: 0; color: var(--ink); font-weight: 600; }
+.export-format {
+  display: flex; align-items: flex-start; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line); border-radius: var(--radius-small); cursor: pointer;
+}
+.export-format:has(input:checked) { border-color: var(--accent); }
+.export-format input { margin-top: 3px; accent-color: var(--accent-fill); }
+.export-format-words { display: grid; gap: 2px; }
+.export-format-name { color: var(--ink); }
+.export-format-hint, .export-option-hint, .export-folder, .export-progress { color: var(--muted); font-size: var(--text-small); }
+.export-option { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.export-option input { accent-color: var(--accent-fill); }
+.export-option-hint { flex-basis: 100%; padding-left: 22px; }
+.export-folder { overflow-wrap: anywhere; }
+.export-progress { margin-top: var(--space-3); }
+.export-result { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+.export-result ul { margin: 0; padding-left: var(--space-5); overflow-wrap: anywhere; }
+.export-failed { color: var(--warning); }
+.export-reveal { justify-self: start; min-height: 28px; }

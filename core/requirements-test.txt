@@ -1,0 +1,8 @@
+# Escuchito test-only packages (REM-5). Never shipped in the app.
+# scipy checks the resampler's numpy filter design against scipy's firwin in the tests.
+# Exact-pinned with a recorded hash (arm64 wheel, macosx_14_0). Install with hashes
+# and without dependencies, after the engine file:
+#   <venv>/bin/python -m pip install --require-hashes --no-deps -r core/requirements-test.txt
+
+scipy==1.18.0 \
+    --hash=sha256:9ab7b758be6940954a713ee466e2043e9f6e2ed965c1fce5c91039f4be3d90a9
