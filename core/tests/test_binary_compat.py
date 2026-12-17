@@ -51,23 +51,27 @@ def other_command() -> bytes:
     return struct.pack("<II", 0x1B, 24) + b"\x11" * 16
 
 
-def thin(cputype: int = ARM64, commands=(), *, magic: int = 0xFEEDFACF, pad: int = 64) -> bytes:
+def thin(cputype: int = ARM64, commands=(), *, magic: int = 0xFEEDFACF, pad: int = 64, subtype: int = 0) -> bytes:
     """A thin 64-bit Mach-O image: header, load commands, then filler."""
     body = b"".join(commands)
-    header = struct.pack("<IiiIIIII", magic, cputype, 0, 6, len(commands), len(body), 0, 0)
+    header = struct.pack("<IiIIIIII", magic, cputype, subtype, 6, len(commands), len(body), 0, 0)
     return header + body + b"\0" * pad
 
 
-def universal(*images: tuple[int, bytes]) -> bytes:
-    """A universal file of ``(cputype, image)`` slices, each at a 4 KiB boundary."""
+def universal(*images: tuple[int, bytes], wide: bool = False) -> bytes:
+    """A universal file of ``(cputype, image)`` slices, each at a 4 KiB boundary; ``wide``
+    writes the 64-bit header (FAT_MAGIC_64, 32-byte entries)."""
     table = b""
     data = b""
     offset = 4096
     for cputype, image in images:
-        table += struct.pack(">iiIII", cputype, 0, offset, len(image), 12)
+        if wide:
+            table += struct.pack(">iiQQII", cputype, 0, offset, len(image), 12, 0)
+        else:
+            table += struct.pack(">iiIII", cputype, 0, offset, len(image), 12)
         data += image + b"\0" * (4096 - len(image) % 4096)
         offset += len(image) + (4096 - len(image) % 4096)
-    head = struct.pack(">II", 0xCAFEBABE, len(images)) + table
+    head = struct.pack(">II", 0xCAFEBABF if wide else 0xCAFEBABE, len(images)) + table
     return head + b"\0" * (4096 - len(head)) + data
 
 
@@ -138,6 +142,22 @@ class MinimumVersionTest(AppCase):
         self.assertEqual(len(found), 1, found)
         self.assertIn("not macOS", found[0])
 
+    def test_a_file_naming_only_an_older_other_platform_command_is_refused(self):
+        for cmd, name in ((0x25, "iOS"), (0x2F, "tvOS"), (0x30, "watchOS")):
+            with self.subTest(platform=name):
+                self.put("Contents/Resources/core/old.dylib", thin(commands=[struct.pack("<IIII", cmd, 16, packed("9.0"), 0)]))
+                found = self.problems()
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(f"built for {name}, not macOS", found[0])
+
+    def test_an_undersized_version_command_is_refused(self):
+        for command in (struct.pack("<IIII", 0x32, 16, 1, packed("26.0")), struct.pack("<II", 0x24, 8)):
+            with self.subTest(command=command.hex()):
+                self.put("Contents/Resources/core/short.dylib", thin(commands=[command]))
+                found = self.problems()
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("not a readable Mach-O file", found[0])
+
     def test_a_zippered_file_is_judged_by_its_macos_command(self):
         commands = [build_version("26.0"), build_version("99.0", PLATFORM_MACCATALYST)]
         self.put("Contents/Resources/core/zippered.dylib", thin(commands=commands))
@@ -174,6 +194,44 @@ class ArchitectureTest(AppCase):
         found = self.problems()
         self.assertEqual(len(found), 1, found)
         self.assertIn("needs macOS 27.0", found[0])
+
+    def test_an_arm64e_file_is_refused(self):
+        for subtype in (2, 0x80000002):  # arm64e, and arm64e with its ABI capability bit set
+            with self.subTest(subtype=hex(subtype)):
+                self.put("Contents/Resources/core/pac.dylib", thin(commands=[build_version("26.0")], subtype=subtype))
+                found = self.problems()
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("arm64e", found[0])
+        self.put("Contents/Resources/core/pac.dylib", thin(commands=[build_version("26.0")], subtype=0x80000000))
+        self.assertEqual(self.problems(), [], "arm64 with only a capability bit is plain arm64")
+
+    def test_a_universal_file_with_an_arm64e_slice_is_refused(self):
+        data = universal((ARM64, thin(commands=[build_version("26.0")])),
+                         (ARM64, thin(commands=[build_version("26.0")], subtype=2)))
+        data = bytearray(data)
+        struct.pack_into(">i", data, 8 + 20 + 4, 2)  # the slice table names the subtype too: the second entry's
+        self.put("Contents/Resources/core/fat.dylib", bytes(data))
+        found = self.problems()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("arm64, arm64e", found[0])
+
+    def test_a_64_bit_universal_header_is_read(self):
+        self.put("Contents/Resources/core/fat64.dylib", universal((ARM64, thin(commands=[build_version("26.0")])), wide=True))
+        self.assertEqual(self.problems(), [])
+        self.put("Contents/Resources/core/fat64.dylib", universal((ARM64, thin(commands=[build_version("27.0")])), wide=True))
+        self.assertIn("needs macOS 27.0", self.problems()[0])
+        mixed = universal((X86_64, thin(X86_64)), (ARM64, thin(commands=[build_version("26.0")])), wide=True)
+        self.put("Contents/Resources/core/fat64.dylib", mixed)
+        self.assertIn("arm64, x86_64", self.problems()[0])
+
+    def test_a_big_endian_file_is_refused(self):
+        for cputype in (0x12, ARM64):
+            with self.subTest(cputype=hex(cputype)):
+                image = struct.pack(">IiiIIIII", 0xFEEDFACF, cputype, 0, 6, 0, 0, 0, 0) + b"\0" * 64
+                self.put("Contents/Resources/core/be.dylib", image)
+                found = self.problems()
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("big-endian", found[0])
 
     def test_a_32_bit_file_is_refused(self):
         image = struct.pack("<IiiIIII", 0xFEEDFACE, 0x7, 0, 6, 0, 0, 0) + b"\0" * 64

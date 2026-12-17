@@ -38,9 +38,13 @@ MH_MAGIC_64 = 0xFEEDFACF
 FAT_MAGIC = 0xCAFEBABE
 FAT_MAGIC_64 = 0xCAFEBABF
 CPU_TYPE_ARM64 = 0x0100000C
+CPU_SUBTYPE_MASK = 0x00FFFFFF  # the high byte holds capability bits (pointer authentication's ABI)
+CPU_SUBTYPE_ARM64E = 2
 CPU_NAMES = {0x0100000C: "arm64", 0x01000007: "x86_64", 0x7: "i386", 0xC: "arm", 0x12: "ppc"}
 LC_VERSION_MIN_MACOSX = 0x24
 LC_BUILD_VERSION = 0x32
+# The older minimum-version commands of other platforms: a file naming only these is not for macOS.
+LC_VERSION_MIN_OTHERS = {0x25: "iOS", 0x2F: "tvOS", 0x30: "watchOS"}
 PLATFORM_MACOS = 1
 # A universal header with more slices than this is not one: Java class files share the
 # magic 0xCAFEBABE and put their version (45 and up) where the slice count would be.
@@ -73,7 +77,12 @@ def show(version: Version) -> str:
     return f"{major}.{minor}.{patch}" if patch else f"{major}.{minor}"
 
 
-def _cpu_name(cputype: int) -> str:
+def _cpu_name(cputype: int, subtype: int = 0) -> str:
+    """``arm64e`` (pointer authentication) is told apart from ``arm64``: an app's own code
+    cannot load an arm64e-only library on a stock Mac."""
+    cputype, subtype = cputype & 0xFFFFFFFF, subtype & CPU_SUBTYPE_MASK
+    if cputype == CPU_TYPE_ARM64 and subtype == CPU_SUBTYPE_ARM64E:
+        return "arm64e"
     return CPU_NAMES.get(cputype, f"cpu {cputype:#x}")
 
 
@@ -91,12 +100,12 @@ def _slice(fh, offset: int, limit: int) -> tuple[str, Version | None, str | None
     head = _read_at(fh, offset, 28)
     magic = struct.unpack("<I", head[:4])[0]
     if magic not in (MH_MAGIC, MH_MAGIC_64):
-        # A big-endian thin image (PowerPC) or no Mach-O image at all at this offset.
+        # A big-endian thin image (PowerPC; no Apple Silicon Mac loads one) or no image at all.
         if struct.unpack(">I", head[:4])[0] in (MH_MAGIC, MH_MAGIC_64):
-            return _cpu_name(struct.unpack(">I", head[4:8])[0]), None, None
+            return "big-endian " + _cpu_name(*struct.unpack(">ii", head[4:12])), None, None
         raise Malformed(f"no Mach-O header at byte {offset}")
-    cputype, _sub, _ftype, ncmds, sizeofcmds = struct.unpack("<iiIII", head[4:24])
-    arch = _cpu_name(cputype & 0xFFFFFFFF)
+    cputype, subtype, _ftype, ncmds, sizeofcmds = struct.unpack("<iiIII", head[4:24])
+    arch = _cpu_name(cputype, subtype)
     header_size = 32 if magic == MH_MAGIC_64 else 28
     if sizeofcmds > MAX_LOAD_COMMANDS_BYTES or offset + header_size + sizeofcmds > limit:
         raise Malformed("load commands run past the end of the image")
@@ -110,19 +119,25 @@ def _slice(fh, offset: int, limit: int) -> tuple[str, Version | None, str | None
         cmd, cmdsize = struct.unpack_from("<II", commands, at)
         if cmdsize < 8 or at + cmdsize > len(commands):
             raise Malformed(f"load command {cmd:#x} has an impossible size {cmdsize}")
-        if cmd == LC_BUILD_VERSION and cmdsize >= 24:
+        if cmd == LC_BUILD_VERSION:
+            if cmdsize < 24:
+                raise Malformed(f"a build version command of {cmdsize} bytes")
             platform, minos = struct.unpack_from("<II", commands, at + 8)
             if platform == PLATFORM_MACOS:
                 macos.append(decode_version(minos))
             else:
-                others.append(platform)
-        elif cmd == LC_VERSION_MIN_MACOSX and cmdsize >= 16:
+                others.append(f"platform {platform}")
+        elif cmd == LC_VERSION_MIN_MACOSX:
+            if cmdsize < 16:
+                raise Malformed(f"a minimum version command of {cmdsize} bytes")
             macos.append(decode_version(struct.unpack_from("<I", commands, at + 8)[0]))
+        elif cmd in LC_VERSION_MIN_OTHERS:
+            others.append(LC_VERSION_MIN_OTHERS[cmd])
         at += cmdsize
     if macos:
         return arch, max(macos), None
     if others:
-        return arch, None, "built for platform " + ", ".join(str(p) for p in sorted(set(others))) + ", not macOS"
+        return arch, None, "built for " + ", ".join(sorted(set(others))) + ", not macOS"
     return arch, None, None
 
 
@@ -153,8 +168,8 @@ def read_slices(path: Path) -> list[tuple[str, Version | None, str | None]] | No
                 cputype, _sub, offset, length = struct.unpack_from(">iiII", table, i * entry)
             if offset + length > size or length < 28:
                 raise Malformed(f"slice {i} runs past the end of the file")
-            arch = _cpu_name(cputype & 0xFFFFFFFF)
-            if cputype & 0xFFFFFFFF != CPU_TYPE_ARM64:
+            arch = _cpu_name(cputype, _sub)
+            if arch != "arm64":
                 found.append((arch, None, None))  # refused for its architecture; not read further
                 continue
             found.append(_slice(fh, offset, offset + length))

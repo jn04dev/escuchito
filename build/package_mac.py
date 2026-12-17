@@ -335,9 +335,9 @@ def main() -> int:
         raise SystemExit("The app holds what must not ship:\n  " + "\n  ".join(problems))
     compat = binary_compat.check(APP)
     print(compat.line())
-    if compat.problems:
-        raise SystemExit("The app holds files that cannot run on every Mac it declares (REL-1); no disk image "
-                         "was made:\n  " + "\n  ".join(compat.problems))
+    if compat.problems or not compat.count:
+        raise SystemExit("The app holds files that cannot run on every Mac it declares (REL-1), or none was "
+                         "found; no disk image was made:\n  " + "\n  ".join(compat.problems or ["no Mach-O file"]))
     flattened = flattened_links(CORE_OUT, APP / BUNDLED_CORE)
     for rel, size in flattened:
         print(f"symlink bundled as a copy: core/{rel} ({size:,} bytes)")

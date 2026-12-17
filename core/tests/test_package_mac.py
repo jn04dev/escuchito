@@ -44,10 +44,11 @@ package_mac = _load()
 MACHO = Path("/usr/bin/true")  # a Mach-O file every Mac has
 
 
-def compat(problems=()):
+def compat(problems=(), count=1):
     """A stand-in for ``binary_compat.check``'s report (REL-1): ``/usr/bin/true`` is the build
     Mac's own binary, built for its macOS, so the real check is tested in test_binary_compat."""
-    report = types.SimpleNamespace(problems=list(problems), line=lambda: f"REL-1: stand-in, {len(problems)} refused")
+    report = types.SimpleNamespace(problems=list(problems), count=count,
+                                   line=lambda: f"REL-1: stand-in, {len(problems)} refused")
     return types.SimpleNamespace(check=lambda _app: report)
 
 
@@ -258,6 +259,13 @@ class BinaryCompatTest(MainCase):
             code, printed = self.main(tools)
         self.assertNotIn(code, (0, None), printed)
         self.assertIn(refused, str(code))
+        self.assertFalse(any(c[:2] == ["hdiutil", "create"] for c in tools.calls), "a disk image was made")
+
+    def test_an_app_with_no_mach_o_file_found_stops_the_build(self):
+        tools = BuildTools()
+        with mock.patch.object(package_mac, "binary_compat", compat(count=0)):
+            code, printed = self.main(tools)
+        self.assertNotIn(code, (0, None), printed)
         self.assertFalse(any(c[:2] == ["hdiutil", "create"] for c in tools.calls), "a disk image was made")
 
 
