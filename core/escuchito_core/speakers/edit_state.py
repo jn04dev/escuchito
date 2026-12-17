@@ -75,7 +75,13 @@ def settle(conn, before: dict, after: dict) -> list:
     if changed:
         marks = ",".join("?" * len(changed))
         conn.execute(f"DELETE FROM speaker_suggestions WHERE state = 'offered' AND speaker_id IN ({marks})", changed)
-        voiceprints.set_marks(conn, changed, {})
+        # An auto-matched speaker that keeps its name and is merged into none stays
+        # auto-matched (v1.3): moving a turn is not Keep, so it still feeds no voiceprint.
+        still_auto = {k: before["marks"][k] for k in changed
+                      if auto_match.is_auto(before["marks"].get(k), before["speakers"][k]["person_id"])
+                      and after["speakers"][k]["person_id"] == before["speakers"][k]["person_id"]
+                      and after["speakers"][k]["merged_into"] is None}
+        voiceprints.set_marks(conn, changed, still_auto)
     # An auto-matched name the user removed or changed is that pair's "Not them" (v1.3):
     # the step never puts it back on the speaker (``auto_match``).
     undone = [k for k in renamed if auto_match.is_auto(before["marks"].get(k), before["speakers"][k]["person_id"])]

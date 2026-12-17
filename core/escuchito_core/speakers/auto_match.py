@@ -30,7 +30,9 @@ auto-matched: the reader shows "Auto-matched · Undo", and the step takes **no**
 voiceprint from it, so a wrong auto-match can never feed the person's profile (no drift).
 **Undo** (``edits.Editor.auto``) removes the name and stores the pair ``rejected``;
 **Keep** confirms it: the mark is cleared, and the step then takes a voiceprint as for
-any speaker the user named. Any other edit of the speaker clears the mark too; removing
+any speaker the user named. An edit that moves turns to or from it, merges into it or
+dismisses it keeps the mark (``edit_state.settle``), and the recording's Undo of a Keep
+removes any voiceprint the step took since (``edits.Editor.undo``). Removing
 or changing an auto-matched name stores that pair ``rejected`` (``edit_state.settle``), so
 the step never puts it back. (A name the user typed and later removed is not remembered
 so: it was never offered as a pair, and the old suggestion rule never remembered it either.
@@ -57,16 +59,18 @@ class Verdict:
 def judge(match, *, talk_s: float, speech_s: float, rejected: bool, named_here: bool) -> Verdict:
     """Whether ``match`` (``profile.Match``) names its speaker by itself (``contested`` is
     decided across the unit, by ``settle``)."""
+    # Each gate is written as "not at least", so a NaN (a degenerate embedding) or a missing
+    # value fails it: the rule fails closed.
     failed = []
-    if match.score < constants.AUTO_MIN_SCORE:
+    if not match.score >= constants.AUTO_MIN_SCORE:
         failed.append("score")
-    if match.runner_up is not None and match.margin < constants.AUTO_MIN_MARGIN:
+    if match.runner_up is not None and not match.margin >= constants.AUTO_MIN_MARGIN:
         failed.append("margin")
-    if match.sessions < constants.AUTO_MIN_SESSIONS:
+    if not match.sessions >= constants.AUTO_MIN_SESSIONS:
         failed.append("sessions")
-    if talk_s < constants.AUTO_MIN_TALK_S:
+    if not (talk_s or 0.0) >= constants.AUTO_MIN_TALK_S:
         failed.append("talk")
-    if speech_s < constants.AUTO_MIN_SPEECH_S:
+    if not (speech_s or 0.0) >= constants.AUTO_MIN_SPEECH_S:
         failed.append("speech")
     if rejected:
         failed.append("rejected")

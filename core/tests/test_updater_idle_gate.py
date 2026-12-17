@@ -171,6 +171,23 @@ class WorkerConditionsTests(GateCase):
         self.sql("UPDATE segments SET status='transcribed', kept_audio_state='kept' WHERE id=?", (seg,))
         self.assertIdle()
 
+    def test_a_segment_claimed_between_the_two_snapshots_is_still_seen(self):
+        # The manual guard reads first and sees the segment only queued ("captured"); before
+        # the automatic gate's own read, the worker claims it. One state per snapshot would
+        # miss it; the automatic gate reads every working state again.
+        sid = self.session(status="ended")
+        seg = self.segment(sid, "captured")
+        real = guards.update_blocked_from_app
+
+        def manual_then_claim(app):
+            reason = real(app)
+            self.sql("UPDATE segments SET status='transcribing' WHERE id=?", (seg,))
+            return reason
+        with mock.patch.object(guards, "update_blocked_from_app", manual_then_claim):
+            reason = idle_blocked_reason(self.app)
+        self.assertIsNotNone(reason)
+        self.assertRegex(reason.lower(), "transcription")
+
     def test_speaker_labelling_running_or_queued(self):
         for status in ("running", "pending"):
             with self.subTest(status=status):

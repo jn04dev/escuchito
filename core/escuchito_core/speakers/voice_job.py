@@ -355,7 +355,7 @@ def _check(conn, unit: _Unit, found: dict, key: list, profiles: dict, auto_on: b
         talk = dict(conn.execute(f"SELECT id, talk_s FROM speakers WHERE id IN ({','.join('?' * len(matches))})",
                                  list(matches)).fetchall()) if matches else {}
         refused = auto_match.rejected_pairs(conn, matches)
-        verdicts = auto_match.settle({k: auto_match.judge(m, talk_s=talk.get(k, 0.0), speech_s=found[k].seconds,
+        verdicts = auto_match.settle({k: auto_match.judge(m, talk_s=talk.get(k) or 0.0, speech_s=found[k].seconds,
                                                           rejected=(k, m.person_id) in refused,
                                                           named_here=m.person_id in named_here)
                                       for k, m in matches.items() if m is not None}, matches)

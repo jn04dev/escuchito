@@ -296,7 +296,14 @@ class Editor:
                        if s["person_id"] is not None and u.before["speakers"][k]["person_id"] != s["person_id"]]
             turns_now, turns_then = edit_state.turns_by_speaker(now), edit_state.turns_by_speaker(u.before)
             reshaped = [k for k in now["speakers"] if turns_now[k] != turns_then[k]]
-            gone = voiceprints.drop_from(conn, renamed) + voiceprints.drop_from(conn, reshaped, after_id=u.last_print)
+            # A speaker this Undo makes auto-matched again (the Undo of a Keep, say) gives back
+            # any voiceprint the step took from it since: auto-matched voices feed none (v1.3).
+            auto_again = [k for k in now["speakers"] if k not in renamed and auto_match.is_auto(
+                u.before["marks"].get(k), u.before["speakers"][k]["person_id"])]
+            gone = (voiceprints.drop_from(conn, renamed)
+                    + voiceprints.drop_from(conn, reshaped, after_id=u.last_print)
+                    + voiceprints.drop_from(conn, [k for k in auto_again if k not in reshaped],
+                                            after_id=u.last_print))
             edit_state.restore(conn, session_id, u.before)
             voiceprints.restore(conn, u.held)
             for pid in u.created:

@@ -17,7 +17,8 @@ nothing picks that work up, so it cannot be cut short; and a queue that cannot d
 worker that crashed for good, say) must not hold back the update that may fix it. The
 manual guard's checks always apply.
 
-Each guard reads the store from one SQLite snapshot.
+Each guard reads the store from one SQLite snapshot; ``idle_blocked_reason``'s own snapshot
+reads every segment state that means work again, so no state change between the two is missed.
 """
 from __future__ import annotations
 
@@ -136,6 +137,14 @@ def idle_blocked_reason(app: Any) -> Optional[str]:
     try:
         conn.execute("BEGIN DEFERRED")
         try:
+            # Every segment state that means work is read again in this one snapshot, so a
+            # segment moving from one state to the next between the manual guard's snapshot
+            # and this one (captured -> transcribing, recording -> captured) is still seen.
+            if conn.execute("SELECT 1 FROM sessions WHERE status = 'open' LIMIT 1").fetchone() is not None:
+                return "Finish active recording before installing update."
+            if conn.execute("SELECT 1 FROM segments WHERE status IN ('recording', 'transcribing') "
+                            "LIMIT 1").fetchone() is not None:
+                return "Wait for active recording or transcription to finish before installing update."
             if conn.execute("SELECT 1 FROM segments WHERE status = 'captured' LIMIT 1").fetchone() is not None:
                 return TRANSCRIPTION_QUEUED
             if speaker_store.running(conn) or speaker_store.next_pending(conn) is not None:

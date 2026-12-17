@@ -51,6 +51,11 @@ class RuleTests(unittest.TestCase):
     def test_the_gates_hold_at_their_exact_values(self):
         self.assertTrue(judge(match(score=0.88, margin=0.15, sessions=3), talk_s=60.0, speech_s=30.0).auto)
 
+    def test_a_nan_or_missing_value_fails_closed(self):
+        nan = float("nan")
+        self.assertEqual(judge(match(score=nan, margin=nan)).failed, ("score", "margin"))
+        self.assertEqual(judge(talk_s=None, speech_s=None).failed, ("talk", "speech"))
+
     def test_with_one_person_the_margin_gate_passes(self):
         self.assertTrue(judge(match(margin=0.0, runner_up=None)).auto)
 
@@ -201,13 +206,36 @@ class AutoMatchTests(AutoMatchTestCase):
         self.call("speakers.auto", {"speaker_id": self.same, "answer": "undo"})
         self.assertIsNone(self.speaker(self.same)["person_id"])
 
-    def test_turning_auto_off_matches_no_more(self):
+    def test_turned_on_later_a_voice_is_matched_at_its_next_check(self):
         self.auto(False)
         self.probe()
-        self.auto(True)
-        self.auto(False)
-        self.assertEqual(self.run_steps(), 0)
         self.assertIsNone(self.speaker(self.same)["person_id"])
+        self.auto(True)
+        _sid, (k,) = self.labelled([[(0, 40)]], kept=True)   # a fourth recording of A: the voices are checked again
+        self.call("speakers.name", {"speaker_id": k, "name": "Person A"})
+        self.run_steps()
+        self.assertEqual(self.speaker(self.same)["person_id"], self.a)
+        self.assertEqual(self.mark(self.same)["outcome"], "auto")
+
+    def test_undo_of_keep_gives_back_the_voiceprint_taken_since(self):
+        self.probe()
+        self.call("speakers.auto", {"speaker_id": self.same, "answer": "keep"})
+        self.run_steps()
+        self.assertIn(self.same, [p["source_speaker_id"] for p in self.prints()])
+        self.assertEqual(self.call("speakers.undo", {"session_id": self.sid})["undone"], "auto_keep")
+        self.assertNotIn(self.same, [p["source_speaker_id"] for p in self.prints()])
+        self.assertEqual(self.shown_auto()[self.same], True)
+        self.assertEqual(self.run_steps(), 0)   # auto-matched again: still feeds nothing
+        self.assertNotIn(self.same, [p["source_speaker_id"] for p in self.prints()])
+
+    def test_moving_a_turn_keeps_the_match_auto_and_feeds_nothing(self):
+        self.probe()
+        self.call("speakers.move_turn", {"to_speaker_id": self.other, "session_id": self.sid,
+                                         "speaker_id": self.same, "start_s": 60.0, "end_s": 70.0})
+        self.assertEqual(self.speaker(self.same)["person_id"], self.a)
+        self.assertEqual(self.shown_auto()[self.same], True)
+        self.run_steps()
+        self.assertNotIn(self.same, [p["source_speaker_id"] for p in self.prints()])
 
 
 class PersonAlreadyHereTests(AutoMatchTestCase):
