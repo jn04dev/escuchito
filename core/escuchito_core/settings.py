@@ -53,6 +53,8 @@ class Settings:
     notice_1_0_0_shown: bool = False  # the one-time notice (C9)
     speaker_threshold: float = CLUSTER_THRESHOLD  # SPK-14's clustering threshold (SPK-T)
     auto_approve_speakers: bool = False  # v1.3: name a voice by itself on a sure match (speakers.auto_match)
+    # On by default so an organisation's Macs update with no action; installs only when idle.
+    auto_update_when_idle: bool = True
 
     def __post_init__(self) -> None:
         # Accept the JSON-facing list form at call sites while keeping the
@@ -151,7 +153,7 @@ def validate(values: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError(f"unknown setting(s): {', '.join(sorted(unknown))}")
     data = dict(values)
     bool_fields = ("onboarding_complete", "consent_accepted", "standby_enabled", "suggest_names", "notice_1_0_0_shown",
-                   "auto_approve_speakers")
+                   "auto_approve_speakers", "auto_update_when_idle")
     for name in bool_fields:
         if name in data and type(data[name]) is not bool:
             raise ValueError(f"{name} must be a boolean")

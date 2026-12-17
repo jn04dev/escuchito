@@ -170,11 +170,12 @@ class ReconcilerAndTaskListTests(unittest.TestCase):
             self.assertEqual(step.__name__, "reconcile_step")
             self.assertEqual(list(inspect.signature(step).parameters), ["ctx"])
 
-    def test_three_app_tasks_in_plan_order(self):
+    def test_four_app_tasks_in_plan_order(self):
         entries = [(name, fn.__module__, fn.__name__) for name, fn in app_tasks.TASKS]
         self.assertEqual(entries, [("local-review", "escuchito_core.summary_loop", "run"),
                                    ("audio-expiry", "escuchito_core.audio_store", "expire_loop"),
-                                   ("library-fill", "escuchito_core.library.index", "fill_job")])
+                                   ("library-fill", "escuchito_core.library.index", "fill_job"),
+                                   ("auto-update", "escuchito_core.updater.auto", "run")])
         for _name, fn, *_ in app_tasks.TASKS:
             self.assertEqual(list(inspect.signature(fn).parameters), ["ctx"])
 
