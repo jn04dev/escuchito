@@ -44,6 +44,13 @@ package_mac = _load()
 MACHO = Path("/usr/bin/true")  # a Mach-O file every Mac has
 
 
+def compat(problems=()):
+    """A stand-in for ``binary_compat.check``'s report (REL-1): ``/usr/bin/true`` is the build
+    Mac's own binary, built for its macOS, so the real check is tested in test_binary_compat."""
+    report = types.SimpleNamespace(problems=list(problems), line=lambda: f"REL-1: stand-in, {len(problems)} refused")
+    return types.SimpleNamespace(check=lambda _app: report)
+
+
 class Tree(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -146,7 +153,8 @@ class MainCase(Tree):
         self.app, self.tauri = self.root / "Escuchito.app", self.root / "tauri/Escuchito.app"
         shutil.copytree(self.root / "out/core", self.tauri / "Contents/Resources/core", symlinks=False)
         for name, value in (("CORE_OUT", self.root / "out/core"), ("APP", self.app), ("DMG_DIR", self.root / "dmg"),
-                            ("bundle_check", types.SimpleNamespace(check=lambda _app: []))):
+                            ("bundle_check", types.SimpleNamespace(check=lambda _app: [])),
+                            ("binary_compat", compat())):
             # create: a packager from before the disk image step has no DMG_DIR to patch
             patch = mock.patch.object(package_mac, name, value, create=True)
             patch.start()
@@ -233,7 +241,30 @@ class SigningIdentityTest(MainCase):
                 self.assertNotIn(code, (0, None), printed)
 
 
+class BinaryCompatTest(MainCase):
+    """REL-1: a file the declared Macs cannot run stops the build before any disk image."""
+
+    def test_a_passing_check_is_printed_and_the_build_goes_on(self):
+        tools = BuildTools()
+        code, printed = self.main(tools)
+        self.assertEqual(code, 0, printed)
+        self.assertIn("REL-1: stand-in, 0 refused", printed)
+        self.assertTrue(any(c[:2] == ["hdiutil", "create"] for c in tools.calls))
+
+    def test_a_refused_file_stops_the_build_before_the_disk_image(self):
+        refused = "Contents/Resources/core/_internal/libssl.3.dylib: needs macOS 27.0, newer than the app's minimum 26.0"
+        tools = BuildTools()
+        with mock.patch.object(package_mac, "binary_compat", compat([refused])):
+            code, printed = self.main(tools)
+        self.assertNotIn(code, (0, None), printed)
+        self.assertIn(refused, str(code))
+        self.assertFalse(any(c[:2] == ["hdiutil", "create"] for c in tools.calls), "a disk image was made")
+
+
 class IdentityTest(unittest.TestCase):
+    def test_the_packager_runs_the_repository_s_binary_check(self):
+        self.assertEqual(Path(package_mac.binary_compat.__file__).resolve(), REPO / "build" / "binary_compat.py")
+
     def test_the_identifier_and_signing_identity_are_0_2_10s(self):
         self.assertEqual(package_mac.bundle_identity(), ("com.escuchito.desktop", "Escuchito Spike Self-Signed"))
 

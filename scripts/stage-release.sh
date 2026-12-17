@@ -93,6 +93,11 @@ if [[ "${SKIP_CODESIGN}" != "1" ]]; then
   /usr/bin/codesign --verify --deep --strict "${APP_PATH}"
 fi
 
+# REL-1: every Mach-O file arm64 only and needing no newer macOS than LSMinimumSystemVersion.
+# A release reaches every Mac through the automatic updater, so nothing a declared Mac
+# cannot load is ever signed into the feed.
+python3 "${REPO_ROOT}/build/binary_compat.py" "${APP_PATH}"
+
 if [[ -z "${OUT_DIR}" ]]; then
   OUT_DIR="${HOME}/scratch/escuchito-${VERSION}-staged"
 fi
