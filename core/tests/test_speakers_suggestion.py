@@ -32,9 +32,10 @@ class SuggestionTests(VoicesTestCase):
         return None if row is None else row[0]
 
     def test_an_offered_suggestion_is_shown_with_the_name_and_names_nobody(self):
-        want = {"speaker_id": self.voice, "person_id": self.a, "name": "Person A", "score": 0.91}
+        # ``margin``: the v1.3 diagnostics, None here (no voiceprint-step mark holds it).
+        want = {"speaker_id": self.voice, "person_id": self.a, "name": "Person A", "score": 0.91, "margin": None}
         self.assertEqual(self.shown(), [want])
-        self.assertEqual(self.in_queue()[self.voice], {k: want[k] for k in ("person_id", "name", "score")})
+        self.assertEqual(self.in_queue()[self.voice], {k: want[k] for k in ("person_id", "name", "score", "margin")})
         self.assertIsNone(self.in_queue()[self.other])
         self.assertIsNone(self.speaker(self.voice)["person_id"])
 

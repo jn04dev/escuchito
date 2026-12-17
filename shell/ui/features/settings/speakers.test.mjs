@@ -219,3 +219,23 @@ test('the people are asked again when the library changes', async () => {
   await settle();
   assert.ok(person(doc, 'Teo Cambio'));
 });
+
+test('auto-match is off by default, waits for suggestions, says how sure it must be, and saves at once (v1.3)', async () => {
+  const { doc, core, settle } = await open();
+  const toggle = doc.querySelector('#settings-auto-approve');
+  assert.equal(toggle.type, 'checkbox');
+  assert.equal(toggle.checked, false);
+  assert.equal(toggle.disabled, true, 'it acts only while Suggest names is on');
+  assert.equal(words(doc.querySelector('label[for="settings-auto-approve"]')), 'Auto-match voices I know well');
+  const help = words(doc.querySelector('[data-setting="auto_approve_speakers"] .setting-help'));
+  assert.match(help, /at least three recordings/);
+  assert.match(help, /Auto-matched with Undo/);
+  assert.match(help, /never added to the person's saved voice unless you choose Keep/);
+  set(doc.querySelector('#settings-suggest-names'), true);
+  await settle();
+  assert.equal(doc.querySelector('#settings-auto-approve').disabled, false);
+  set(doc.querySelector('#settings-auto-approve'), true);
+  await settle();
+  assert.equal(core.settings().auto_approve_speakers, true);
+  assert.equal(words(status(doc, 'auto_approve_speakers')), 'Saved');
+});

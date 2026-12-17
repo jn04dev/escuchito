@@ -30,6 +30,8 @@ export function undoWords(kind, t) {
     case 'move_turn': return t('undoMove');
     case 'dismiss': return t('undoDismiss');
     case 'suggestion': return t('undoAnswer');
+    case 'auto_undo': return t('undoAutoUndo');
+    case 'auto_keep': return t('undoAutoKeep');
     default: return t('undo');
   }
 }

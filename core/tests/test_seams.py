@@ -31,7 +31,8 @@ NEW = {"library.days", "library.calendar", "library.search", "library.recording"
        "models.cancel", "models.remove_obsolete", "storage.usage", "processes.restart_worker",
        "usb.resolve_volume", "usb.status", "usb.eject",
        "device.pendants.list", "device.pendants.switch", "device.pendants.forget", "device.claim.confirm",
-       "updater.status", "updater.check", "updater.install", "updater.cancel"}
+       "updater.status", "updater.check", "updater.install", "updater.cancel",
+       "speakers.auto"}
 REMOVED = {"jev.connect", "jev.disconnect", "jev.test", "summary.status", "summary.download",
            "transcripts.decisions", "transcripts.export_decisions", "transcripts.list",
            "transcripts.preview"}
@@ -49,6 +50,7 @@ FILLED |= {"speakers.queue", "speakers.name", "speakers.unname", "speakers.merge
 FILLED |= {"usb.resolve_volume", "usb.status", "usb.eject"}   # v1.1 Phase 1A
 FILLED |= {"device.pendants.list", "device.pendants.switch", "device.pendants.forget", "device.claim.confirm"}   # v1.1 Phase 2A
 FILLED |= {"updater.status", "updater.check", "updater.install", "updater.cancel"}   # v1.2 updater
+FILLED |= {"speakers.auto"}   # v1.3 auto-matched speakers
 # Plan 6.2: which module fills which methods.
 OWNERS = {
     "escuchito_core.library.service": {"library.days", "library.calendar", "library.search", "library.recording"},
@@ -168,11 +170,12 @@ class ReconcilerAndTaskListTests(unittest.TestCase):
             self.assertEqual(step.__name__, "reconcile_step")
             self.assertEqual(list(inspect.signature(step).parameters), ["ctx"])
 
-    def test_three_app_tasks_in_plan_order(self):
+    def test_four_app_tasks_in_plan_order(self):
         entries = [(name, fn.__module__, fn.__name__) for name, fn in app_tasks.TASKS]
         self.assertEqual(entries, [("local-review", "escuchito_core.summary_loop", "run"),
                                    ("audio-expiry", "escuchito_core.audio_store", "expire_loop"),
-                                   ("library-fill", "escuchito_core.library.index", "fill_job")])
+                                   ("library-fill", "escuchito_core.library.index", "fill_job"),
+                                   ("auto-update", "escuchito_core.updater.auto", "run")])
         for _name, fn, *_ in app_tasks.TASKS:
             self.assertEqual(list(inspect.signature(fn).parameters), ["ctx"])
 

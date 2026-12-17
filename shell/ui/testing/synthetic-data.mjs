@@ -102,7 +102,7 @@ const CASES = {
   109: { summary: 'refused' },
   110: { audio: 'expired', speakers: [{ person_id: 2 }, {}], summary: 'ready' },
   111: { lines: 320, duration_s: 5400, segments: 3, audio: 'kept', speakers: [{ person_id: 1 }, { person_id: 3 }, {}], summary: 'ready' },
-  112: { language: 'es', audio: 'kept', speakers: [{}, { person_id: 4 }], summary: 'ready' },
+  112: { language: 'es', audio: 'kept', speakers: [{}, { person_id: 4, auto: true }], summary: 'ready' },
   113: { audio: 'kept', speakers_status: 'pending', summary: 'pending' },
   114: { summary: 'unavailable', summary_reason: 'appleIntelligenceNotEnabled' },
   115: { at: '01:30', summary: 'ready' },
@@ -127,6 +127,7 @@ function recording(id, rand, day, time) {
     id: id * 10 + at + 1, label: at + 1, person_id: spec.person_id ?? null, talk_s: Math.round(duration_s / (at + 2)),
     clip: audio === 'kept' || audio === 'expired' ? `/fake-core/clips/${id * 10 + at + 1}.m4a` : null, clip_at_s: 12 + at * 40,
     dismissed: !!spec.dismissed, suggestion: spec.suggestion ?? null, merged_into: spec.merged_into ?? null,
+    auto: !!spec.auto,
   }));
   const spoken = special.failed_part ? segments.slice(0, 1) : segments;
   const lines = special.no_speech ? [] : speech(rand, language, thing, {

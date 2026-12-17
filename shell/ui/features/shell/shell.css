@@ -1,6 +1,7 @@
 /* The shell's own styles: the global banners (banner.js). A banner is a tinted strip with its
    icon, its words and at most one action; no coloured side rule (the design reference's rule).
-   Text is ink on the tint; the icon takes the tone's colour. css.test.mjs checks both pairs. */
+   Text is ink on the tint; the icon takes the tone's colour. css.test.mjs checks both pairs. The
+   info tone (the update notices) sits on the surface, with the accent for its icon. */
 
 .banner {
   display: flex; align-items: center; gap: var(--space-3);
@@ -10,9 +11,11 @@
 }
 .banner-danger { background: var(--danger-tint); }
 .banner-warning { background: var(--warning-tint); }
+.banner-info { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
 .banner-icon { display: inline-flex; flex: none; }
 .banner-danger .banner-icon { color: var(--danger); }
 .banner-warning .banner-icon { color: var(--warning); }
+.banner-info .banner-icon { color: var(--accent); }
 .banner-icon .icon { width: 22px; height: 22px; }
 .banner-text { flex: 1; min-width: 0; }
 .banner-title { font-weight: 600; }

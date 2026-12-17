@@ -42,6 +42,9 @@ const MINUTE = 60_000;
 // The language the core's settings last named, kept so that a window opened while the core is
 // down still speaks it (as theme.js keeps the theme). Only the core's value is ever kept.
 const LANGUAGE_KEY = 'escuchito-language';
+// The version whose "Updated to version X" notice was dismissed, so it does not come back when
+// the window is opened again during the same run of the core.
+const DISMISSED_UPDATE_KEY = 'escuchito-updated-dismissed';
 const FAILED_RESULT = /^(failed|error|exception|rejected)/i;
 // The server writes a refusal as "<Kind>: <why>"; the toast shows the why.
 const KIND = /^[A-Z][A-Za-z]*(Error|Refused): /;
@@ -59,7 +62,8 @@ export function startShell(env, { features, dictionaries }) {
   const toaster = createToaster({ doc, host: layout.toasts, t, schedule: (fn, ms) => env.setTimeout(fn, ms), cancel: id => env.clearTimeout(id) });
   const keys = createKeys(env, { focusSearch, closeTopLayer: () => layers.closeTop(), layerOpen: () => layers.size() > 0 });
   const theme = createThemeController(env);
-  const state = { status: null, health: null, storage: null, coreStopped: false, busy: new Set() };
+  const state = { status: null, health: null, storage: null, updates: null, dismissedUpdate: null, coreStopped: false, busy: new Set() };
+  try { state.dismissedUpdate = env.localStorage?.getItem(DISMISSED_UPDATE_KEY) ?? null; } catch { /* storage refused: the notice shows */ }
   const watchers = new Set();
   let drawn = '';
   let page = null;
@@ -103,7 +107,7 @@ export function startShell(env, { features, dictionaries }) {
     call,
     events,
     onWindowEvent,
-    onChange: drawUpdateBadge,
+    onChange: snap => { state.updates = snap; drawUpdateBadge(snap); drawBanners(); },
     onOpenUpdates: () => router.navigate({ name: 'settings', section: 'general' }),
   });
 
@@ -159,6 +163,11 @@ export function startShell(env, { features, dictionaries }) {
     retryCore: () => busy('core-stopped', refreshAll),
     restartTranscription: () => busy('transcription-stopped', async () => { await call('processes.restart_worker').catch(() => {}); await refreshStatus(); }),
     openModelSettings: () => router.navigate({ name: 'settings', section: 'transcription' }),
+    dismissUpdated: () => {
+      state.dismissedUpdate = state.updates?.completed?.version ?? null;
+      try { env.localStorage?.setItem(DISMISSED_UPDATE_KEY, state.dismissedUpdate ?? ''); } catch { /* storage refused: dismissed for this window */ }
+      drawBanners();
+    },
   };
 
   function applyStatus(snapshot) {

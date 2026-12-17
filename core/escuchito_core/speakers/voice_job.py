@@ -19,9 +19,13 @@ ONE UNIT OF WORK is one recording whose audio is still kept, that is labelled
   speaker (``voiceprints.MARK``) and does not come back until an edit changes that
   speaker. So turning the switch on takes voiceprints for the people already named,
   and "Delete all saved voices" is not undone by the step taking them again;
-* an **unnamed**, undismissed speaker is compared with every person's voiceprints and
-  given the suggestion ``suggest.choose`` makes, or none; checked again whenever the
-  stored voiceprints change. Its own voiceprint is never stored (spec section 2).
+* an **unnamed**, undismissed speaker is compared with every person's profile
+  (``profile``: since v1.3 a weighted, outlier-trimmed centroid of their voiceprints) and,
+  while the opt-in ``auto_approve_speakers`` is on and every gate passes, named by the
+  step itself (``auto_match``); otherwise given the suggestion ``suggest.choose`` makes, or
+  none. Its mark keeps the match's diagnostics (and the gates that failed). It is checked
+  again whenever the stored voiceprints change. Its own voiceprint is never stored (spec
+  section 2), nor is one taken from it while it stays auto-matched (no profile drift).
 
 Both need 30 to 60 seconds of the speaker's speech with nobody else speaking
 (``voiceprints.plan``); a speaker with less gets neither. Speakers with less talk than
@@ -75,7 +79,7 @@ from typing import Optional
 from ..db.tx import immediate_transaction
 from ..library import change_mark
 from ..settings import load_settings
-from . import clip_job, clips, constants, embed, store, suggest, voice_failures, voiceprints
+from . import auto_match, clip_job, clips, constants, embed, profile, store, suggest, voice_failures, voiceprints
 from .diarize import SessionAudio
 
 log = logging.getLogger(__name__)
@@ -163,12 +167,15 @@ def _on(settings) -> bool:
     return getattr(settings, "suggest_names", False) is True
 
 
-def _still_on(ctx) -> bool:
-    """The switch as ``settings.json`` holds it now; an unreadable file counts as off."""
+def _still_on(ctx) -> tuple:
+    """``(suggestions on, auto-match on)`` as ``settings.json`` holds them now; an
+    unreadable file counts as both off. Auto-matching needs the suggestions switch too."""
     try:
-        return _on(load_settings(ctx.paths.home, defaults=ctx.settings))
+        now = load_settings(ctx.paths.home, defaults=ctx.settings)
     except ValueError:
-        return False
+        return False, False
+    on = _on(now)
+    return on, on and getattr(now, "auto_approve_speakers", False) is True
 
 
 def _labelling(conn) -> bool:
@@ -196,7 +203,7 @@ def _next_unit(conn) -> Optional[_Unit]:
         mark = _json_object(text)
         if person is not None:
             done = (mark.get("person") == person and mark.get("model") == model
-                    and mark.get("outcome") in ("taken", "short"))
+                    and mark.get("outcome") in ("taken", "short", auto_match.OUTCOME))
             if k not in taken and not done:
                 units.setdefault(sid, _Unit(sid)).take[k] = person
         elif not dismissed and prints[0]:
@@ -306,7 +313,8 @@ def _store(ctx, unit: _Unit, found: dict, read: tuple) -> None:
     conn, sid, model = ctx.conn, unit.session_id, EMBEDDER.model_id
     now = ctx.clock().isoformat()
     with immediate_transaction(conn):
-        if not _still_on(ctx):   # read with the write lock held: no switch read before it counts
+        on, auto_on = _still_on(ctx)   # read with the write lock held: no switch read before it counts
+        if not on:
             log.info("voiceprints: suggestions were turned off; recording %s stores nothing", sid)
             return
         if _recording(conn, sid) != read or store.deleted(conn, sid):
@@ -325,17 +333,49 @@ def _store(ctx, unit: _Unit, found: dict, read: tuple) -> None:
                              "source_speaker_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                              (person, model, voiceprints.to_blob(vp.vector), sid, k, now))
             marks[k] = {"person": person, "model": model, "outcome": "short" if vp is None else "taken"}
-        key, prints = voiceprints.key(conn, model), voiceprints.by_person(conn, model)
-        for k in unit.check:
-            vp = found[k]
-            if vp is not None:
-                suggest.record(conn, k, suggest.choose(vp.vector, prints), now=now)
-            marks[k] = {"person": None, "model": model, "outcome": "short" if vp is None else "checked",
-                        "prints": key}
+        key = voiceprints.key(conn, model)
+        marks.update(_check(conn, unit, found, key, profile.load(conn, model), auto_on, now))
         voiceprints.set_marks(conn, list(marks), {k: json.dumps(v) for k, v in marks.items()})
         change_mark.bump(conn)
     log.info("voiceprints: recording %s: %d named and %d unnamed speaker(s) looked at",
              sid, len(unit.take), len(unit.check))
+
+
+def _check(conn, unit: _Unit, found: dict, key: list, profiles: dict, auto_on: bool, now: str) -> dict:
+    """Match each unnamed speaker of ``unit`` with the profiles, inside ``_store``'s
+    transaction: auto-match it (``auto_match``, only while ``auto_on``) or record the
+    suggestion ``suggest.choose`` makes, or none. Returns their marks, each with the
+    match's diagnostics and, for one not auto-matched, the gates that failed."""
+    matches = {k: profile.match(found[k].vector, profiles) for k in unit.check if found[k] is not None}
+    verdicts: dict = {}
+    if auto_on:
+        named_here = {r[0] for r in conn.execute(
+            "SELECT DISTINCT person_id FROM speakers WHERE session_id = ? AND person_id IS NOT NULL "
+            "AND merged_into IS NULL", (unit.session_id,))}
+        talk = dict(conn.execute(f"SELECT id, talk_s FROM speakers WHERE id IN ({','.join('?' * len(matches))})",
+                                 list(matches)).fetchall()) if matches else {}
+        refused = auto_match.rejected_pairs(conn, matches)
+        verdicts = auto_match.settle({k: auto_match.judge(m, talk_s=talk.get(k) or 0.0, speech_s=found[k].seconds,
+                                                          rejected=(k, m.person_id) in refused,
+                                                          named_here=m.person_id in named_here)
+                                      for k, m in matches.items() if m is not None}, matches)
+    marks = {}
+    for k in unit.check:
+        m, v = matches.get(k), verdicts.get(k)
+        if found[k] is None:
+            marks[k] = {"person": None, "model": EMBEDDER.model_id, "outcome": "short", "prints": key}
+        elif v is not None and v.auto:
+            auto_match.apply(conn, k, m, now=now)
+            marks[k] = auto_match.mark(m.person_id, EMBEDDER.model_id, m)
+            log.info("voiceprints: speaker %s auto-matched (score %.3f, margin %.3f)", k, m.score, m.margin)
+        else:
+            suggest.record(conn, k, suggest.choose(m), now=now)
+            marks[k] = {"person": None, "model": EMBEDDER.model_id, "outcome": "checked", "prints": key}
+            if m is not None:
+                marks[k]["match"] = m.to_dict()
+            if v is not None:
+                marks[k]["not_auto"] = list(v.failed)
+    return marks
 
 
 # -- Worker start and the temporary folder ------------------------------------------------

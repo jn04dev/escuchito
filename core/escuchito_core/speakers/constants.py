@@ -46,6 +46,30 @@ SUGGEST_MIN_MARGIN = 0.38       # over the second-best person (passed with one p
 STORED_VOICEPRINT_MIN_S = 30.0  # a stored or compared voiceprint: 30 to 60 seconds of
 STORED_VOICEPRINT_MAX_S = 60.0  # the speaker's speech with nobody else speaking
 
+# -- A person's voice profile (v1.3; ``profile``) -----------------------------------------
+# Measured leave-one-recording-out on a real store of 139 voiceprints of 19 people
+# (2026-12-16): a talk-weighted, outlier-trimmed centroid ranked the right person first in
+# 130 of 133 trials (the best single voiceprint: 129) and pulled the highest score an
+# unenrolled voice reached from 0.862 to 0.859. Voiceprints from speakers with under 120 s
+# of talk agreed less with the rest of their person's (median 0.80 against 0.88).
+PROFILE_WEIGHT_TALK_S = 300.0   # a voiceprint's weight is its speaker's talk over this ...
+PROFILE_WEIGHT_FLOOR = 0.25     # ... clipped to this floor and to 1
+PROFILE_TRIM_MIN_PRINTS = 4     # with this many voiceprints a person's outliers are left out:
+PROFILE_TRIM_BELOW = 0.60       # one this far from the rest of the person's (leave-one-out)
+PROFILE_KEEP_AT_LEAST = 3       # unless fewer than this would be left
+
+# -- Auto-matching a voice to a person (v1.3, opt-in ``auto_approve_speakers``) -------------
+# Every gate must pass. On the same store, at these values, 56 of 133 known voices would
+# have been matched and none wrongly, in 272 trials (133 known voices, 139 voices of people
+# left out of the store); the highest score a wrong person reached was 0.859, so 0.88 holds
+# a 0.02 buffer. Zero seen in 272 trials still allows a rate of up to about 1 in 90 (the rule
+# of three), so every auto-match can be undone in one click, and none feeds a voiceprint.
+AUTO_MIN_SCORE = 0.88      # the best person's profile score
+AUTO_MIN_MARGIN = 0.15     # over the second-best person's (passed with one person)
+AUTO_MIN_SESSIONS = 3      # the person's kept voiceprints come from this many recordings
+AUTO_MIN_TALK_S = 60.0     # the speaker's talk in its recording
+AUTO_MIN_SPEECH_S = STORED_VOICEPRINT_MIN_S   # solo speech in the voice's own voiceprint
+
 # -- Who gets speakers, the queue and the clip (spec section 2, SPK-5) -------------------
 MIN_SPEECH_LINES_S = 20.0   # a recording needs this much speech in its lines
 QUEUE_MIN_TALK_S = 30.0     # "Voices to name" lists speakers with this much talk

@@ -7,10 +7,14 @@ Follows ``services.py`` / ``pendant_service.py`` / ``models/service.py`` contrac
 * ``updater.install``: fails closed if recording, sync, transcription, pairing, model download, or export
   is active (checked BOTH before download AND again right before spawning the atomic swapper).
 * ``updater.cancel``: cancels an active download before swap handoff.
+
+The download-and-verify half lives in ``pipeline`` and the swap hand-off in ``_hand_off``
+below, so the idle auto-updater (``auto``) runs exactly this code through its ``Port``; it
+adds an ``auto`` block (its quiet status) and ``completed`` (the version a swap just
+installed, read once at start-up from ``updater.json``) to ``updater.status``.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import shutil
@@ -26,8 +30,8 @@ from typing import Any, Callable, Mapping, Optional
 
 import escuchito_core
 
-from ..app_metrics import _parse_timestamp, _stale_metric
-from . import installer
+from . import auto, installer, pipeline, state_file
+from .guards import BLOCKING_JOB_KINDS, update_blocked_from_app  # noqa: F401 - re-exported
 from .manifest import (
     TRUSTED_PUBLIC_KEYS,
     UpdateError,
@@ -42,7 +46,6 @@ from .manifest import (
 log = logging.getLogger(__name__)
 
 AUTO_CHECK_INTERVAL_S = 6 * 3600.0
-_BLOCKING_JOB_KINDS = frozenset({"models.download", "export.write"})
 
 
 @dataclass
@@ -62,6 +65,11 @@ class UpdaterHooks:
     verify_extract_fn: Callable[..., Path] = installer.verify_and_extract
     spawn_swapper_fn: Callable[..., int] = installer.spawn_detached_swap_helper
     relaunch_after_swap: bool = True
+    # The automatic install's stricter guard (``guards.idle_blocked_reason``, which includes
+    # everything ``update_blocked_from_app`` refuses); None uses ``install_blocked_reason``.
+    idle_blocked_reason: Optional[Callable[[], Optional[str]]] = None
+    # ``<home>/updater.json`` in the desktop app; None (a client, a test) keeps no record.
+    record_path: Callable[[], Optional[Path]] = lambda: None
 
 
 class _SwapGate:
@@ -135,77 +143,6 @@ def _env_int(name: str, default: int) -> int:
     return default
 
 
-def update_blocked_from_app(app: Any) -> Optional[str]:
-    """Return a user-facing refusal reason if ``app`` must not swap/relaunch right now.
-
-    Reads open sessions, active/transcribing segments, pending commands, and pendant sync
-    state from ONE consistent SQLite snapshot so an active recording or worker job is never
-    interrupted by an update swap.
-    """
-    if app._client_mode:
-        return "Install updates from the desktop app."
-    if app._claiming:
-        return "Finish pairing your pendant before installing an update."
-    if app.recognition.busy:
-        return "Finish checking for devices before installing an update."
-    if app.empty.active:
-        return "Finish emptying your pendant before installing an update."
-    if hasattr(app.jobs, "has_active_kinds") and app.jobs.has_active_kinds(_BLOCKING_JOB_KINDS):
-        return "Wait for active model downloads or exports to finish before installing an update."
-
-    conn = app._conn()
-    try:
-        conn.execute("BEGIN DEFERRED")
-        try:
-            if conn.execute("SELECT 1 FROM sessions WHERE status='open' LIMIT 1").fetchone() is not None:
-                return "Finish active recording before installing update."
-            if (
-                conn.execute(
-                    "SELECT 1 FROM segments WHERE status IN ('recording', 'transcribing') LIMIT 1"
-                ).fetchone()
-                is not None
-            ):
-                return "Wait for active recording or transcription to finish before installing update."
-            if conn.execute("SELECT 1 FROM commands WHERE done_at IS NULL LIMIT 1").fetchone() is not None:
-                return "Wait for active recording or background task to finish before installing update."
-            meta = dict(
-                conn.execute(
-                    "SELECT key, value FROM meta WHERE key IN "
-                    "('device.sync_status','standby.presence','device.last_seen_at','device.claimed_at')"
-                ).fetchall()
-            )
-        finally:
-            if conn.in_transaction:
-                conn.rollback()
-    finally:
-        conn.close()
-
-    raw_sync = meta.get("device.sync_status")
-    if raw_sync:
-        try:
-            sync_status = json.loads(raw_sync)
-        except (ValueError, TypeError):
-            sync_status = None
-        if isinstance(sync_status, dict) and sync_status.get("state") in ("syncing", "preparing"):
-            supervisor = app.children.get("supervisor")
-            supervisor_dead = supervisor.poll() is not None if supervisor is not None else not app._client_mode
-            presence = meta.get("standby.presence", "unknown")
-            claimed_at = _parse_timestamp(meta.get("device.claimed_at"))
-            last_seen_at = _parse_timestamp(meta.get("device.last_seen_at"))
-            if claimed_at is not None and last_seen_at is not None and last_seen_at < claimed_at:
-                last_seen_at = None
-            connected = presence in {"connected", "standby", "capturing"} and not supervisor_dead
-            if connected and (
-                last_seen_at is None
-                or not 0 <= (datetime.now(timezone.utc) - last_seen_at).total_seconds() <= 60
-            ):
-                connected = False
-            stamp = _parse_timestamp(sync_status.get("updated_at"))
-            if not _stale_metric(1, stamp, connected, claimed_at):
-                return "Wait for pendant sync to finish before installing update."
-    return None
-
-
 def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
     """Service list entry point: strictly ``handlers(ctx)`` per ``services.py`` contract."""
     lock = threading.RLock()
@@ -221,6 +158,9 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
         "install_job_id": None,
         "swapping": False,
         "progress": None,
+        "check_seq": 0,  # checks finished, so the auto-updater can tell when its own has ended
+        "check_ok": None,
+        "completed": None,  # {"from_version", "version"} when this start follows a swap
     }
     installer.cleanup_stale_staging_dirs()
 
@@ -237,25 +177,35 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
         except UpdateError as exc:
             return False, str(exc)
 
+    def _auto_enabled() -> bool:
+        try:
+            return getattr(ctx.settings(), "auto_update_when_idle", False) is True
+        except Exception:  # noqa: BLE001 - unreadable settings: the automatic path stays off
+            return False
+
     def _snapshot() -> dict[str, Any]:
         hooks = _hooks()
         blocked = hooks.install_blocked_reason()
         eligible, ineligible_reason = _eligibility(hooks)
         with lock:
-            manifest: Optional[UpdateManifest] = state["manifest"]
-            return {
-                "current_version": hooks.current_version(),
-                "state": state["phase"],
-                "last_checked_at": state["last_checked_at"],
-                "available": manifest.to_public_dict() if manifest is not None else None,
-                "error": state["error"],
-                "check_job_id": state["check_job_id"],
-                "install_job_id": state["install_job_id"],
-                "progress": dict(state["progress"]) if state["progress"] else None,
-                "blocked_reason": blocked,
-                "install_eligible": eligible,
-                "install_ineligible_reason": ineligible_reason,
-            }
+            snap = _snapshot_locked(hooks)
+        snap.update(blocked_reason=blocked, install_eligible=eligible, install_ineligible_reason=ineligible_reason)
+        return snap
+
+    def _snapshot_locked(hooks: UpdaterHooks) -> dict[str, Any]:
+        manifest: Optional[UpdateManifest] = state["manifest"]
+        return {
+            "current_version": hooks.current_version(),
+            "state": state["phase"],
+            "last_checked_at": state["last_checked_at"],
+            "available": manifest.to_public_dict() if manifest is not None else None,
+            "error": state["error"],
+            "check_job_id": state["check_job_id"],
+            "install_job_id": state["install_job_id"],
+            "progress": dict(state["progress"]) if state["progress"] else None,
+            "auto": engine.public_status(_auto_enabled()),
+            "completed": dict(state["completed"]) if state["completed"] else None,
+        }
 
     def status(_params: Any) -> dict[str, Any]:
         return _snapshot()
@@ -293,20 +243,8 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
                 state["check_job_id"] = job_id
         return {"started": True, "job_id": job_id}
 
-    def _snapshot_locked(hooks: UpdaterHooks) -> dict[str, Any]:
-        manifest: Optional[UpdateManifest] = state["manifest"]
-        return {
-            "current_version": hooks.current_version(),
-            "state": state["phase"],
-            "last_checked_at": state["last_checked_at"],
-            "available": manifest.to_public_dict() if manifest is not None else None,
-            "error": state["error"],
-            "check_job_id": state["check_job_id"],
-            "install_job_id": state["install_job_id"],
-            "progress": dict(state["progress"]) if state["progress"] else None,
-        }
-
     def _run_check(job, hooks: UpdaterHooks, user_initiated: bool) -> dict[str, Any]:
+        ok = False
         try:
             feed_url, allow_loopback = hooks.feed_url()
             manifest = hooks.fetch_manifest_fn(
@@ -321,6 +259,7 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
             os_ok = is_os_compatible(hooks.host_os(), manifest.min_os_version)
 
             with lock:
+                ok = True
                 state["last_checked_at"] = now_iso
                 state["last_checked_mono"] = now_mono
                 if state["install_job_id"] is not None or state["swapping"]:
@@ -349,6 +288,8 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
             with lock:
                 if state["check_job_id"] in (job.id, -1):
                     state["check_job_id"] = None
+                state["check_seq"] += 1
+                state["check_ok"] = ok
 
     def install(params: Any) -> dict[str, Any]:
         if params is not None and not isinstance(params, dict):
@@ -400,103 +341,30 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
         staging_dir: Optional[Path] = None
         handed_off = False
         try:
-            _feed_url, allow_loopback = hooks.feed_url()
             staging_dir = installer.create_private_staging_dir()
-            zip_path = staging_dir / manifest.filename
 
             def _report(done: int, total: int) -> None:
                 with lock:
                     state["progress"] = {"stage": "downloading", "done": done, "total": total}
                 job.progress(stage="downloading", version=manifest.version, done=done, total=total)
 
-            job.progress(stage="downloading", version=manifest.version, done=0, total=manifest.size_bytes)
-            actual_sha = hooks.stream_download_fn(
-                manifest.url,
-                zip_path,
-                expected_size=manifest.size_bytes,
-                allow_loopback=allow_loopback,
-                on_progress=_report,
-                is_cancelled=job.cancelled.is_set,
-            )
-            if job.cancelled.is_set():
+            def _verifying() -> None:
+                with lock:
+                    state["phase"] = "verifying"
+                    state["progress"] = {"stage": "verifying", "done": manifest.size_bytes, "total": manifest.size_bytes}
+                job.progress(stage="verifying", version=manifest.version, done=manifest.size_bytes, total=manifest.size_bytes)
+
+            staged_app = pipeline.download_and_verify(
+                job, hooks, manifest, target_app, staging_dir, on_progress=_report, on_verifying=_verifying)
+            if staged_app is None:
                 with lock:
                     state["phase"] = "available"
                     state["progress"] = None
                 return {"cancelled": True, "version": manifest.version}
-            if actual_sha != manifest.sha256:
-                raise UpdateError("Downloaded update failed SHA-256 integrity verification.")
-
-            with lock:
-                state["phase"] = "verifying"
-                state["progress"] = {"stage": "verifying", "done": manifest.size_bytes, "total": manifest.size_bytes}
-            job.progress(stage="verifying", version=manifest.version, done=manifest.size_bytes, total=manifest.size_bytes)
-
-            staged_app = hooks.verify_extract_fn(
-                zip_path,
-                staging_dir,
-                manifest,
-                target_app=target_app,
-                host_os=hooks.host_os(),
-            )
-
-            # Reserve shutdown BEFORE final active-work check: SwapGate refuses if any command
-            # is currently in flight, and blocks new commands/jobs from entering until release.
-            with lock:
-                if job.cancelled.is_set():
-                    state["phase"] = "available"
-                    state["progress"] = None
-                    return {"cancelled": True, "version": manifest.version}
-                gate.reserve_shutdown()
-                state["swapping"] = True
-            if hasattr(ctx.jobs, "block_kinds"):
-                ctx.jobs.block_kinds(_BLOCKING_JOB_KINDS)
-
-            blocked_now = hooks.install_blocked_reason()
-            if blocked_now:
-                if hasattr(ctx.jobs, "block_kinds"):
-                    ctx.jobs.block_kinds(frozenset())
-                with lock:
-                    state["swapping"] = False
-                    gate.release_shutdown()
-                raise UpdateError(blocked_now)
-
-            with lock:
-                state["phase"] = "installing"
-                state["progress"] = {"stage": "installing", "done": manifest.size_bytes, "total": manifest.size_bytes}
-            job.progress(stage="installing", version=manifest.version, done=manifest.size_bytes, total=manifest.size_bytes)
-
-            swapper_pid = hooks.spawn_swapper_fn(
-                app_pid=hooks.app_pid(),
-                core_pid=hooks.core_pid(),
-                staged_app=staged_app,
-                target_app=target_app,
-                staging_dir=staging_dir,
-                relaunch=hooks.relaunch_after_swap,
-            )
-            handed_off = True
-
-            def _recover_if_still_alive() -> None:
-                if ctx.stop.is_set():
-                    return
-                if isinstance(swapper_pid, int) and swapper_pid > 1:
-                    try:
-                        os.kill(swapper_pid, signal.SIGTERM)
-                    except OSError:
-                        pass
-                if hasattr(ctx.jobs, "block_kinds"):
-                    ctx.jobs.block_kinds(frozenset())
-                with lock:
-                    if state["swapping"]:
-                        state["swapping"] = False
-                        gate.release_shutdown()
-                        state["phase"] = "failed"
-                        state["error"] = "Escuchito did not quit in time to apply the update. Try again."
-                        state["progress"] = None
-
-            watchdog = threading.Timer(35.0, _recover_if_still_alive)
-            watchdog.daemon = True
-            watchdog.start()
-            return {"ready_to_quit": True, "version": manifest.version}
+            staged = pipeline.Staged(manifest, staging_dir, staged_app, target_app, time.monotonic())
+            result = _hand_off(job, hooks, staged, hooks.install_blocked_reason)
+            handed_off = result.get("ready_to_quit") is True
+            return result
         except Exception as exc:  # noqa: BLE001 - surface fail-closed error cleanly
             if hasattr(ctx.jobs, "block_kinds"):
                 ctx.jobs.block_kinds(frozenset())
@@ -519,6 +387,167 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
                     state["swapping"] = False
                     gate.release_shutdown()
 
+    def _hand_off(
+        job,
+        hooks: UpdaterHooks,
+        staged: pipeline.Staged,
+        blocked_reason: Callable[[], Optional[str]],
+        *,
+        quiet: bool = False,
+        on_recovered: Optional[Callable[[], None]] = None,
+    ) -> dict[str, Any]:
+        """Reserve shutdown, re-check active work, record the install, spawn the swap helper.
+
+        Shared by the manual install and the automatic one (``quiet``: a watchdog recovery
+        leaves the update ``available`` with no error shown, and calls ``on_recovered``).
+        A refusal by the gate or by ``blocked_reason`` raises ``pipeline.SwapDeferred``.
+        """
+        manifest = staged.manifest
+        # Reserve shutdown BEFORE final active-work check: SwapGate refuses if any command
+        # is currently in flight, and blocks new commands/jobs from entering until release.
+        with lock:
+            if job.cancelled.is_set():
+                state["phase"] = "available"
+                state["progress"] = None
+                return {"cancelled": True, "version": manifest.version}
+            try:
+                gate.reserve_shutdown()
+            except UpdateError as exc:
+                raise pipeline.SwapDeferred(str(exc)) from exc
+            state["swapping"] = True
+        record = hooks.record_path()
+        recorded = False
+        try:
+            if hasattr(ctx.jobs, "block_kinds"):
+                ctx.jobs.block_kinds(BLOCKING_JOB_KINDS)
+
+            blocked_now = blocked_reason()
+            if blocked_now:
+                raise pipeline.SwapDeferred(blocked_now)
+
+            with lock:
+                state["phase"] = "installing"
+                state["progress"] = {"stage": "installing", "done": manifest.size_bytes, "total": manifest.size_bytes}
+            job.progress(stage="installing", version=manifest.version, done=manifest.size_bytes, total=manifest.size_bytes)
+
+            # Before the helper exists, so the next start can say whether the swap landed.
+            recorded = state_file.update(record, installing={
+                "from": hooks.current_version(),
+                "to": manifest.version,
+                "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            })
+            swapper_pid = hooks.spawn_swapper_fn(
+                app_pid=hooks.app_pid(),
+                core_pid=hooks.core_pid(),
+                staged_app=staged.staged_app,
+                target_app=staged.target_app,
+                staging_dir=staged.staging_dir,
+                relaunch=hooks.relaunch_after_swap,
+            )
+        except BaseException:
+            if recorded:
+                state_file.update(record, installing=None)
+            if hasattr(ctx.jobs, "block_kinds"):
+                ctx.jobs.block_kinds(frozenset())
+            with lock:
+                state["swapping"] = False
+                gate.release_shutdown()
+            raise
+
+        def _recover_if_still_alive() -> None:
+            if ctx.stop.is_set():
+                return
+            if isinstance(swapper_pid, int) and swapper_pid > 1:
+                try:
+                    os.kill(swapper_pid, signal.SIGTERM)
+                except OSError:
+                    pass
+            if hasattr(ctx.jobs, "block_kinds"):
+                ctx.jobs.block_kinds(frozenset())
+            recovered = False
+            with lock:
+                if state["swapping"]:
+                    state["swapping"] = False
+                    gate.release_shutdown()
+                    recovered = True
+                    state["progress"] = None
+                    if quiet:
+                        state["phase"] = "available" if state["manifest"] is not None else "idle"
+                        state["error"] = None
+                    else:
+                        state["phase"] = "failed"
+                        state["error"] = "Escuchito did not quit in time to apply the update. Try again."
+            if recovered:
+                if recorded:
+                    state_file.update(record, installing=None)
+                if on_recovered is not None:
+                    on_recovered()
+
+        watchdog = threading.Timer(35.0, _recover_if_still_alive)
+        watchdog.daemon = True
+        watchdog.start()
+        return {"ready_to_quit": True, "version": manifest.version}
+
+    def _start_staged_install(staged: pipeline.Staged, on_done: Callable[[dict], None]) -> int:
+        """Submit the automatic install of an already verified bundle (``auto``'s last step).
+
+        Repeats the manual install's admission checks on the manifest the bundle came from,
+        then runs ``_hand_off`` with the stricter idle guard as an ``updater.install`` job, so
+        the window quits on ``ready_to_quit`` as it does after the button.
+        """
+        hooks = _hooks()
+        target_app = installer.validate_target_bundle(hooks.app_bundle_path())
+        if target_app != staged.target_app:
+            raise UpdateError("Escuchito.app moved since the update was downloaded.")
+        with lock:
+            if state["swapping"] or state["install_job_id"] is not None or state["check_job_id"] is not None:
+                raise pipeline.SwapDeferred("An update check or install is already running.")
+            if not staged.matches(state["manifest"]):
+                raise UpdateError("The downloaded update is no longer the available one.")
+            if not is_strictly_newer(staged.manifest.version, hooks.current_version()):
+                raise UpdateError("Update version is not newer than the installed version.")
+            if not is_os_compatible(hooks.host_os(), staged.manifest.min_os_version):
+                raise UpdateError(f"Update requires macOS {staged.manifest.min_os_version} or newer.")
+            verify_manifest_signature(staged.manifest, trusted_keys=hooks.trusted_keys())
+            state["error"] = None
+            state["install_job_id"] = -1
+        try:
+            job_id = ctx.jobs.submit("updater.install", lambda job: _run_staged_install(job, hooks, staged, on_done))
+        except Exception:
+            with lock:
+                if state["install_job_id"] == -1:
+                    state["install_job_id"] = None
+            raise
+        with lock:
+            if state["install_job_id"] == -1:
+                state["install_job_id"] = job_id
+        return job_id
+
+    def _run_staged_install(job, hooks: UpdaterHooks, staged: pipeline.Staged,
+                            on_done: Callable[[dict], None]) -> dict[str, Any]:
+        """Never raises: a deferral or failure is reported to ``on_done`` and in the result."""
+        guard = hooks.idle_blocked_reason or hooks.install_blocked_reason
+        handed_off = False
+        try:
+            outcome = _hand_off(job, hooks, staged, guard, quiet=True,
+                                on_recovered=lambda: on_done({"recovered": True, "version": staged.version}))
+            handed_off = outcome.get("ready_to_quit") is True
+        except pipeline.SwapDeferred as exc:
+            outcome = {"deferred": True, "reason": str(exc), "version": staged.version}
+        except Exception as exc:  # noqa: BLE001 - quiet: logged and shown in the auto status only
+            log.warning("automatic install of %s failed: %s", staged.version, exc)
+            outcome = {"failed": True, "error": str(exc), "version": staged.version}
+        finally:
+            with lock:
+                if state["install_job_id"] in (job.id, -1):
+                    state["install_job_id"] = None
+                if not handed_off:
+                    state["progress"] = None
+                    if state["phase"] == "installing":
+                        state["phase"] = "available" if state["manifest"] is not None else "idle"
+        on_done(outcome)
+        return outcome
+
     def cancel(_params: Any) -> dict[str, Any]:
         with lock:
             if state["swapping"]:
@@ -528,6 +557,35 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
                 return {"cancelled": False}
             ok = ctx.jobs.cancel(job_id)
             return {"cancelled": ok}
+
+    def _view() -> dict[str, Any]:
+        with lock:
+            return {
+                "manifest": state["manifest"],
+                "check_job_id": state["check_job_id"],
+                "install_job_id": state["install_job_id"],
+                "swapping": state["swapping"],
+                "check_seq": state["check_seq"],
+                "check_ok": state["check_ok"],
+            }
+
+    def _idle_reason() -> Optional[str]:
+        hooks = _hooks()
+        return (hooks.idle_blocked_reason or hooks.install_blocked_reason)()
+
+    engine = auto.AutoUpdater(auto.Port(
+        hooks=_hooks,
+        view=_view,
+        request_check=lambda: check({"user_initiated": False}),
+        start_staged_install=_start_staged_install,
+        jobs=ctx.jobs,
+        enabled=_auto_enabled,
+        eligible=lambda: _eligibility(_hooks())[0],
+        idle_blocked_reason=_idle_reason,
+        record_path=lambda: _hooks().record_path(),
+    ))
+    auto.attach(ctx, engine)
+    state["completed"] = engine.consume_install_record(_hooks().current_version())
 
     return {
         "updater.status": status,

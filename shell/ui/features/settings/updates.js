@@ -1,6 +1,9 @@
 // Software Updates panel mounted inside Settings -> General.
 // Shows current vs. available version, signed release notes, live download progress,
 // active recording/sync/transcription refusal guard, and one-click Download & Install.
+// With "Install updates automatically" on, one quiet line says what the core's idle
+// auto-updater is doing (`auto` in updater.status): downloading in the background, ready
+// for the next idle window, or trying again later. It never shows an error dialog.
 import { bytes, percent } from './format.js';
 import { svgIcon } from '../../ui/dom.js';
 
@@ -56,6 +59,11 @@ export function mountUpdates(body, ctx) {
         checkBtn),
       h('p', { class: 'setting-help' }, t('updatesHelp')),
     ];
+
+    const autoLine = autoStatus(snap, available);
+    if (autoLine) {
+      children.push(h('p', { class: 'setting-help update-auto', role: 'status', dataset: { updateAuto: snap.auto.state } }, autoLine));
+    }
 
     if (state === 'failed' && snap?.error) {
       children.push(
@@ -134,6 +142,16 @@ export function mountUpdates(body, ctx) {
     }
 
     host.replaceChildren(...children);
+  }
+
+  function autoStatus(snap, available) {
+    const auto = snap?.auto;
+    if (!auto?.enabled) return null;
+    if (auto.state === 'downloading' && auto.version) return t('updatesAutoDownloading', { version: auto.version });
+    if (auto.state === 'ready' && auto.version) return t('updatesAutoReady', { version: auto.version });
+    if (auto.rejected_version && auto.rejected_version === available?.version) return t('updatesAutoRejected', { version: auto.rejected_version });
+    if (auto.last_error) return t('updatesAutoRetry');
+    return null;
   }
 
   draw();

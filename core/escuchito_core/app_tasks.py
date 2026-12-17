@@ -10,6 +10,7 @@ can stop capture, the monitor or another task (NFR-6).
 | ``local-review`` | the summary loop, moved out of ``app_service.py`` unchanged | L08 |
 | ``audio-expiry`` | daily expiry of kept audio | L09 |
 | ``library-fill`` | the first build of the index and of ``logical_day`` | L10 |
+| ``auto-update`` | install updates automatically when idle (``updater/auto.py``) | v1.3 |
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from typing import Callable
 
 from . import audio_store, summary_loop
 from .library import index
+from .updater import auto as auto_update
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +28,7 @@ TASKS = (
     ("local-review", summary_loop.run),
     ("audio-expiry", audio_store.expire_loop),
     ("library-fill", index.fill_job),
+    ("auto-update", auto_update.run),
 )
 
 

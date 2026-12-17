@@ -7,7 +7,7 @@ follows from an edit, from the state before and after it (``edits`` describes th
 """
 from __future__ import annotations
 
-from . import stale_clips, voiceprints
+from . import auto_match, stale_clips, voiceprints
 
 
 def snapshot(conn, session_id: int) -> dict:
@@ -57,7 +57,8 @@ def settle(conn, before: dict, after: dict) -> list:
     speaker whose name was removed or changed, or that a move took turns from, go
     (returned, for Undo); a speaker whose turns changed has its talk measured again, and its
     clip withdrawn if the edit made it stale (``stale_clips``; not a merged one's); every
-    speaker that changed has its offered suggestions removed and its progress mark cleared."""
+    speaker that changed has its offered suggestions removed and its progress mark cleared;
+    an auto-matched name removed or changed makes that pair's suggestion ``rejected``."""
     renamed = [k for k, s in before["speakers"].items()
                if s["person_id"] is not None and after["speakers"][k]["person_id"] != s["person_id"]]
     turns_before, turns_after = turns_by_speaker(before), turns_by_speaker(after)
@@ -74,7 +75,18 @@ def settle(conn, before: dict, after: dict) -> list:
     if changed:
         marks = ",".join("?" * len(changed))
         conn.execute(f"DELETE FROM speaker_suggestions WHERE state = 'offered' AND speaker_id IN ({marks})", changed)
-        voiceprints.set_marks(conn, changed, {})
+        # An auto-matched speaker that keeps its name and is merged into none stays
+        # auto-matched (v1.3): moving a turn is not Keep, so it still feeds no voiceprint.
+        still_auto = {k: before["marks"][k] for k in changed
+                      if auto_match.is_auto(before["marks"].get(k), before["speakers"][k]["person_id"])
+                      and after["speakers"][k]["person_id"] == before["speakers"][k]["person_id"]
+                      and after["speakers"][k]["merged_into"] is None}
+        voiceprints.set_marks(conn, changed, still_auto)
+    # An auto-matched name the user removed or changed is that pair's "Not them" (v1.3):
+    # the step never puts it back on the speaker (``auto_match``).
+    undone = [k for k in renamed if auto_match.is_auto(before["marks"].get(k), before["speakers"][k]["person_id"])]
+    conn.executemany("UPDATE speaker_suggestions SET state = 'rejected' WHERE speaker_id = ? AND person_id = ?",
+                     [(k, before["speakers"][k]["person_id"]) for k in undone])
     return voiceprints.drop_from(conn, renamed + lost)
 
 

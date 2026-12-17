@@ -16,7 +16,9 @@ from typing import NamedTuple
 from ..pipeline.publish import _load_withheld
 from ..pipeline.transcript_render import PAUSE_GAP_S, _fmt_wall, _structural, render_withheld
 from ..pipeline._timeutil import parse as _parse
+from ..speakers import auto_match
 from ..speakers.stale_clips import WITHDRAWN
+from ..speakers.voiceprints import MARK as VOICE_MARK
 from . import index, turns
 
 
@@ -33,9 +35,10 @@ def speakers_of(conn, session_ids) -> dict:
     found = conn.execute(   # a clip withdrawn as stale after an edit (L12) is not served
         "SELECT sp.id, sp.session_id, sp.label, sp.person_id, sp.merged_into, sp.talk_s, CASE WHEN w.key IS NULL "
         "THEN sp.clip_path END AS clip_path, CASE WHEN w.key IS NULL THEN sp.clip_at_s END AS clip_at_s, "
-        "sp.dismissed, p.name FROM speakers sp LEFT JOIN people p ON p.id = sp.person_id LEFT JOIN meta w "
-        f"ON w.key = ? || sp.id WHERE sp.session_id IN ({marks}) ORDER BY sp.session_id, sp.label",
-        [WITHDRAWN, *ids]).fetchall()
+        "sp.dismissed, p.name, v.value AS mark FROM speakers sp LEFT JOIN people p ON p.id = sp.person_id "
+        "LEFT JOIN meta w ON w.key = ? || sp.id LEFT JOIN meta v ON v.key = ? || sp.id "
+        f"WHERE sp.session_id IN ({marks}) ORDER BY sp.session_id, sp.label",
+        [WITHDRAWN, VOICE_MARK, *ids]).fetchall()
     final = turns.resolve_merges({r["id"]: r["merged_into"] for r in found})
     ref = {r["id"]: {"id": r["id"], "label": r["label"], "name": r["name"], "person_id": r["person_id"]}
            for r in found}
@@ -44,7 +47,8 @@ def speakers_of(conn, session_ids) -> dict:
         out[r["session_id"]].refs[r["id"]] = ref[final[r["id"]]]
         if r["merged_into"] is None:
             out[r["session_id"]].listed.append({**ref[r["id"]], "talk_s": r["talk_s"], "clip": r["clip_path"],
-                                                "clip_at_s": r["clip_at_s"], "dismissed": bool(r["dismissed"])})
+                                                "clip_at_s": r["clip_at_s"], "dismissed": bool(r["dismissed"]),
+                                                "auto": auto_match.is_auto(r["mark"], r["person_id"])})
     for sid, speaker, start, end in conn.execute(
             f"SELECT session_id, speaker_id, start_s, end_s FROM speaker_turns WHERE session_id IN ({marks})", ids):
         out[sid].turns.append(turns.Turn(final.get(speaker, speaker), start, end))

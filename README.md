@@ -4,12 +4,12 @@ A private, local-first macOS desktop recorder and transcription application for 
 
 Escuchito captures audio locally, transcribes and diarizes on device, and keeps searchable, speaker-labelled transcripts on your Mac. Audio, transcripts, and voiceprints stay on device. Nothing leaves the Mac except model downloads you start yourself and signed update checks, and there is no telemetry.
 
-Escuchito 1.2.0 targets Apple Silicon Macs running macOS 26.0 or later.
+Escuchito 1.3.0 targets Apple Silicon Macs running macOS 26.0 or later, including 8 GB models: transcription and speaker labelling work on 10-minute pieces, and the whole app (window included) peaked at 817 MiB on a 3-hour recording with speakers, against a 1,024 MiB budget.
 
 ## Features
 
 - **On-device speech transcription (`transcribe.cpp`):** Runs Parakeet Ultra Q8_0 locally, downloaded on demand outside the app bundle (no PyTorch dependency).
-- **Speaker diarization and voice matching (`sherpa-onnx`):** Per-recording speaker labels with 5-second voice clips, People management, naming/merge/turn-move with Undo, a Voices to name queue with Dismiss, and optional local voiceprint suggestions (off by default, stored only for confirmed names until removed).
+- **Speaker diarization and voice matching (`sherpa-onnx`):** Per-recording speaker labels with 5-second voice clips, People management, naming/merge/turn-move with Undo, a Voices to name queue with Dismiss, optional local voiceprint suggestions (off by default, stored only for confirmed names until removed), and optional auto-matching of well-known voices with one-click Undo or Keep (off by default; an auto-match never adds to a saved voice until you choose Keep).
 - **On-device summaries:** Uses Apple's built-in on-device model via the bundled `escuchito-summarize` helper, clearly flagging filtered, incomplete, refused, or unavailable states.
 - **Multi-device capture and import:**
   - **Bluetooth wearables:** Omi CV 1 live BLE capture and fail-closed on-device storage sync, Omi DevKit 2 and OpenGlass live capture, multi-pendant switcher, Check pendant, Empty pendant, and factory-reset Limitless Pendant BLE flash-drain.
@@ -18,7 +18,7 @@ Escuchito 1.2.0 targets Apple Silicon Macs running macOS 26.0 or later.
 - **Kept audio and playback:** Recordings keep compressed HE-AAC audio for a configurable retention period (default 30 days) and play as a single timeline in the reader over Tauri's runtime asset protocol.
 - **Library, logical days, and bilingual search:** Groups recordings by logical day and configurable day parts (default Morning 04:00, Afternoon 12:00, Evening 17:00, Night 22:00), with SQLite FTS5 full-text search understanding English and Spanish date phrases, people, and words.
 - **Copy and atomic export:** Clean selection copy, per-turn copy, full-transcript copy, and Export in Markdown or plain text written via stage-then-atomic-move into your export folder (default `~/Documents/Escuchito`), never overwriting existing files.
-- **Signed Ed25519 in-app auto-updater:** Checks signed release manifests over strict HTTPS, verifies Ed25519 signatures and archive SHA-256 digests, enforces anti-downgrade semver checks, refuses installation during active capture/sync/transcription, and swaps the app bundle cleanly on restart.
+- **Signed Ed25519 in-app auto-updater:** Checks signed release manifests over strict HTTPS, verifies Ed25519 signatures and archive SHA-256 digests, enforces anti-downgrade semver checks, refuses installation during active capture/sync/transcription, and swaps the app bundle cleanly on restart. By default it installs updates by itself once the app has been idle for 10 minutes (Settings, General).
 
 ## Architecture
 

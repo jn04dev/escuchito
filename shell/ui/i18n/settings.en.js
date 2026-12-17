@@ -48,6 +48,12 @@ export default {
   updatesVerifying: 'Verifying release signature and integrity…',
   updatesInstalling: 'Swapping bundle and restarting Escuchito…',
   updatesFailed: 'Update check or install failed: {reason}',
+  updatesAutoDownloading: 'Downloading version {version} in the background…',
+  updatesAutoReady: 'Version {version} is ready. Escuchito will restart to install it next time it is idle.',
+  updatesAutoRejected: 'Version {version} did not pass verification, so it will not be installed automatically.',
+  updatesAutoRetry: 'The last automatic update attempt did not finish. Escuchito will try again later.',
+  autoUpdate: 'Install updates automatically',
+  autoUpdateHelp: 'When Escuchito is idle, it downloads and verifies updates, then restarts to install them. It never restarts during a recording, a transcription or a sync.',
 
   dayParts: 'Start times',
   morning: 'Morning',
@@ -123,7 +129,9 @@ export default {
   obsoleteRemovedMany: 'Removed {count} old models; {freed} freed.',
 
   suggestNames: 'Suggest names for voices I have named',
-  suggestNamesHelp: 'When this is on, Escuchito stores a voiceprint of each person you name, on this Mac only, and suggests their name when it hears that voice again; it never names anyone by itself. Turning it on makes voiceprints for the people you have already named, from recordings whose audio is still kept. Saved voiceprints stay, with this switch on or off, until you remove them: delete the person, remove or change the name you gave, or use Delete all saved voices.',
+  suggestNamesHelp: 'When this is on, Escuchito stores a voiceprint of each person you name, on this Mac only, and suggests their name when it hears that voice again; it names someone by itself only if you also turn on Auto-match voices I know well. Turning it on makes voiceprints for the people you have already named, from recordings whose audio is still kept. Saved voiceprints stay, with this switch on or off, until you remove them: delete the person, remove or change the name you gave, or use Delete all saved voices.',
+  autoApprove: 'Auto-match voices I know well',
+  autoApproveHelp: 'Off by default. When this and Suggest names are on, Escuchito names a voice by itself only when it is a very close match for one person, clearly closer than to anyone else, that person\'s saved voice comes from at least three recordings, and the voice spoke for at least a minute. Each one shows Auto-matched with Undo, so you can take it back in one click. An auto-matched voice is never added to the person\'s saved voice unless you choose Keep.',
   threshold: 'How readily voices are joined',
   thresholdHelp: 'When Escuchito labels who spoke, a lower value keeps similar voices apart as separate speakers, and a higher value joins them into one. The default is 0.80. A change applies from the next recording labelled; recordings already labelled do not change.',
   thresholdApart: 'Apart',

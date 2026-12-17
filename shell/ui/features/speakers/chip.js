@@ -6,7 +6,7 @@
 // does not lose what is typed), `edit` one speaker edit, and `focusChip` after a redraw.
 import { clipButton } from './clip.js';
 import { nameField } from './name-field.js';
-import { offerLine } from './offer.js';
+import { autoLine, offerLine } from './offer.js';
 import { speakerName, talkTime } from './words.js';
 
 export function speakerChip(app, row, speaker) {
@@ -27,6 +27,7 @@ export function speakerChip(app, row, speaker) {
   }, app.icon('more')) : null;
   const field = row.naming.get(speaker.id);
   const offer = editable && !field ? row.offers.get(speaker.id) : null;
+  const auto = editable && !field && speaker.auto === true && speaker.name;
 
   return h('li', { class: 'speaker-chip', dataset: { speakerId: speaker.id, label: speaker.label } },
     h('div', { class: 'speaker-chip-main' },
@@ -34,7 +35,8 @@ export function speakerChip(app, row, speaker) {
       field ? field.element : name,
       field ? null : h('span', { class: 'speaker-talk' }, talkTime(speaker.talk_s, t)),
       field ? null : actions),
-    offer ? offerLine(app, offer, value => row.edit('speakers.suggestion', { speaker_id: speaker.id, person_id: offer.person_id, answer: value })) : null);
+    offer ? offerLine(app, offer, value => row.edit('speakers.suggestion', { speaker_id: speaker.id, person_id: offer.person_id, answer: value })) : null,
+    auto ? autoLine(app, value => row.edit('speakers.auto', { speaker_id: speaker.id, answer: value })) : null);
 }
 
 function openActions(app, row, speaker, anchor) {

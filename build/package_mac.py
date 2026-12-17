@@ -29,7 +29,9 @@ holds the signing identity, with the arm64 build venv.
    ``signer_problem``, for the app and each Mach-O file of its core: the certificate that
    actually signs it is ``PKG2_CERTIFICATE``, or the app's own, printed to record, while
    none is recorded, and its designated requirement allows that certificate alone), checked by
-   ``build/bundle_check.py`` (MOD-1, REM-4, SAT-19, SAT-22), and measured: ``du -sk``
+   ``build/bundle_check.py`` (MOD-1, REM-4, SAT-19, SAT-22), checked by
+   ``build/binary_compat.py`` (REL-1: every Mach-O file arm64 only and needing no newer
+   macOS than the app's ``LSMinimumSystemVersion``), and measured: ``du -sk``
    (SAT-1, under 150,000), and every symlink of the frozen core that the bundle holds as
    a copy, with the bytes each adds. A size at or over the limit exits 1 once both are
    printed, so the number still reaches the operator (plan 7.2, R14-3) and a calling script
@@ -59,6 +61,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "build"))
 import bundle_check  # noqa: E402 - build/bundle_check.py
+import binary_compat  # noqa: E402 - build/binary_compat.py
 
 CORE_OUT = ROOT / "build/out/core"
 TAURI_CONF = ROOT / "shell/src-tauri/tauri.conf.json"
@@ -330,6 +333,11 @@ def main() -> int:
     problems = bundle_check.check(APP)
     if problems:
         raise SystemExit("The app holds what must not ship:\n  " + "\n  ".join(problems))
+    compat = binary_compat.check(APP)
+    print(compat.line())
+    if compat.problems or not compat.count:
+        raise SystemExit("The app holds files that cannot run on every Mac it declares (REL-1), or none was "
+                         "found; no disk image was made:\n  " + "\n  ".join(compat.problems or ["no Mach-O file"]))
     flattened = flattened_links(CORE_OUT, APP / BUNDLED_CORE)
     for rel, size in flattened:
         print(f"symlink bundled as a copy: core/{rel} ({size:,} bytes)")
