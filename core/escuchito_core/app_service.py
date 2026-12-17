@@ -133,6 +133,8 @@ class AppService:
         updater.bind(self.ctx, updater.UpdaterHooks(
             install_blocked_reason=lambda: updater.update_blocked_from_app(self),
             current_version=_version,
+            idle_blocked_reason=lambda: updater.idle_blocked_reason(self),
+            record_path=lambda: None if self._client_mode else updater.state_file.path_for(self.paths.home),
         ))
         self._claim_confirm = pendant_service.ClaimConfirmWaiter()
         pendant_service.bind(self.ctx, pendant_service.PendantHooks(

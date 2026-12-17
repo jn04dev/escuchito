@@ -21,7 +21,8 @@ from .manifest import (
     parse_semver,
     validate_url,
 )
-from .service import UpdaterHooks, bind, command_guard, handlers, is_swapping, update_blocked_from_app
+from .guards import idle_blocked_reason, update_blocked_from_app
+from .service import UpdaterHooks, bind, command_guard, handlers, is_swapping
 
 __all__ = [
     "ALLOWED_HOSTS",
@@ -40,6 +41,7 @@ __all__ = [
     "command_guard",
     "fetch_manifest",
     "handlers",
+    "idle_blocked_reason",
     "is_os_compatible",
     "is_strictly_newer",
     "is_swapping",
