@@ -3,8 +3,10 @@
 ``scripts/stage-release.sh`` and ``scripts/publish-release.sh`` sign and check the release
 manifest by importing ``escuchito_core.updater.manifest`` with whatever ``python3`` the
 release Mac has, outside the build venv. Importing a submodule runs the package's
-``__init__`` first, so nothing the package imports at load may need numpy or the speech and
-speaker engines. Each import runs in a fresh interpreter in which numpy cannot be imported.
+``__init__`` first, so nothing the package imports at load may need a third-party package
+(numpy, the speech and speaker engines). Each import runs in a fresh interpreter started with
+``-S`` (no site-packages: the standard library and the core alone), with numpy and the two
+engines also blocked by name.
 """
 import os
 import subprocess
@@ -14,13 +16,14 @@ from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[1]
 
-NO_NUMPY = "import sys; sys.modules['numpy'] = None; sys.modules['sherpa_onnx'] = None; sys.modules['transcribe_cpp'] = None\n"
+PRELUDE = ("import sys; sys.path.insert(0, {core!r}); "
+           "sys.modules['numpy'] = None; sys.modules['sherpa_onnx'] = None; sys.modules['transcribe_cpp'] = None\n")
 
 
 def run(code: str) -> subprocess.CompletedProcess:
-    env = dict(os.environ, PYTHONPATH=str(CORE))
-    return subprocess.run([sys.executable, "-c", NO_NUMPY + code], env=env, capture_output=True, text=True,
-                          timeout=60)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    return subprocess.run([sys.executable, "-S", "-c", PRELUDE.format(core=str(CORE)) + code], env=env,
+                          capture_output=True, text=True, timeout=60)
 
 
 class UpdaterImportTest(unittest.TestCase):
@@ -36,9 +39,11 @@ class UpdaterImportTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip(), "False False")
 
-    def test_the_check_numpy_blocker_works(self):
-        done = run("import numpy")
-        self.assertNotEqual(done.returncode, 0, "the blocker let numpy import, so the tests above prove nothing")
+    def test_no_third_party_package_can_be_imported(self):
+        for module in ("numpy", "cryptography", "bleak", "sounddevice"):
+            with self.subTest(module=module):
+                done = run(f"import {module}")
+                self.assertNotEqual(done.returncode, 0, f"{module} imported, so the tests above prove less than they say")
 
 
 if __name__ == "__main__":
