@@ -27,7 +27,6 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ..app_metrics import _parse_timestamp, _stale_metric
-from ..speakers import store as speaker_store
 from ..speakers import voice_failures
 
 # Job kinds a swap must never interrupt and that are refused while it is handed off.
@@ -132,6 +131,9 @@ def idle_blocked_reason(app: Any) -> Optional[str]:
         return reason
     if not _worker_alive(app):
         return None
+    # Imported here, not at the top: the speaker store loads numpy (through the diarizer), and
+    # the release scripts import this package with a plain python3 to sign the manifest.
+    from ..speakers import store as speaker_store
 
     conn = app._conn()
     try:
