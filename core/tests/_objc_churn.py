@@ -51,7 +51,14 @@ _libsystem = None
 def _lib():
     global _libsystem
     if _libsystem is None:
-        _libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        # void malloc_zone_statistics(malloc_zone_t *zone, malloc_statistics_t *stats)
+        lib.malloc_zone_statistics.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MallocStatistics)]
+        lib.malloc_zone_statistics.restype = None
+        # int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer)
+        lib.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(_RusageInfoV0)]
+        lib.proc_pid_rusage.restype = ctypes.c_int
+        _libsystem = lib
     return _libsystem
 
 

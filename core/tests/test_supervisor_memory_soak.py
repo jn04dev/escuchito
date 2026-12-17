@@ -10,9 +10,9 @@ advertisements, in a fresh process per mode so nothing else in the suite is meas
 BOTH MODES RUN, every time. ``broken`` (the 1.3.0 shape) must grow, or the soak no longer
 exercises the path that leaked and a flat ``fixed`` would prove nothing.
 
-Measured on an M-series test Mac, 3,000 ticks and about 24,000 measured advertisements:
-broken grew 89.6 MB native (3,647 B per advertisement) and 31.4 MB of Python objects
-(1,296 B), 134.6 MB of footprint; fixed grew 0.12 MB native (3.6 B), 6 KB Python, 64 KB
+Measured on an M-series test Mac, 3,000 ticks and about 12,500 measured advertisements:
+broken grew 46.5 MB native (3,694 B per advertisement) and 16.1 MB of Python objects
+(1,297 B), 70.4 MB of footprint; fixed grew 32 KB native (2.7 B), 6 KB Python, 48 KB of
 footprint. The limits below sit an order of magnitude from both.
 
 ``ESCUCHITO_SOAK_TICKS`` lengthens the run (default 3000).
@@ -57,16 +57,21 @@ class IdleSupervisorMemorySoakTests(unittest.TestCase):
                 cwd=CORE, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             ))
         cls.results = {}
-        for mode, (out, proc) in procs.items():
-            try:
+        try:
+            for mode, (out, proc) in procs.items():
                 _stdout, stderr = proc.communicate(timeout=900)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate()
-                raise
-            if proc.returncode != 0:
-                raise AssertionError(f"{mode} soak exited {proc.returncode}:\n{stderr[-4000:]}")
-            cls.results[mode] = json.loads(out.read_text())
+                if proc.returncode != 0:
+                    raise AssertionError(f"{mode} soak exited {proc.returncode}:\n{stderr[-4000:]}")
+                cls.results[mode] = json.loads(out.read_text())
+        except BaseException:
+            # unittest skips tearDownClass when setUpClass raises: stop and reap whichever
+            # soak is still running, and remove the results folder, here.
+            for _out, proc in procs.values():
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
+            cls._tmp.cleanup()
+            raise
 
     @classmethod
     def tearDownClass(cls):

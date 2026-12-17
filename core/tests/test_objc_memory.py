@@ -47,9 +47,25 @@ def _native_growth_on_a_thread(loop_factory, callbacks: int = CALLBACKS) -> int:
         finally:
             loop.close()
 
-    thread = threading.Thread(target=body)
+    return _run_on_a_thread(body, result)
+
+
+def _run_on_a_thread(body, result: dict) -> int:
+    """Run ``body`` on a new thread; surface its exception or a hang rather than a
+    KeyError for the reading it never stored."""
+    def guarded():
+        try:
+            body()
+        except BaseException as exc:  # noqa: BLE001 - re-raised on the test thread
+            result["error"] = exc
+
+    thread = threading.Thread(target=guarded)
     thread.start()
     thread.join(60)
+    if thread.is_alive():
+        raise AssertionError("the measuring thread did not finish within 60 s")
+    if "error" in result:
+        raise result["error"]
     return result["blocks"]
 
 
@@ -117,10 +133,7 @@ class DrainingLoopMemoryTests(unittest.TestCase):
                     churn_like_bleak()
             result["blocks"] = native_heap()[0] - before
 
-        thread = threading.Thread(target=body)
-        thread.start()
-        thread.join(60)
-        self.assertLess(result["blocks"], CALLBACKS // 4)
+        self.assertLess(_run_on_a_thread(body, result), CALLBACKS // 4)
 
 
 @unittest.skipUnless(objc_available(), "needs macOS with PyObjC")
@@ -218,6 +231,7 @@ class WiringTests(unittest.TestCase):
             self.assertIs(runtime._loop, made[0])
         finally:
             case.tearDown()
+            case.doCleanups()
 
     def test_usb_watcher_drains_a_pool_around_every_poll(self):
         from escuchito_core.capture import usb_ingest

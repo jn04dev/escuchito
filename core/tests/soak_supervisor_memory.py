@@ -179,7 +179,7 @@ def _slope(samples, x: str, y: str) -> float:
 
 
 def run(mode: str, ticks: int, ads_per_scan: int, interval_s: float, warmup: int,
-        samples: int) -> dict:
+        samples: int, scan_gap_s: float) -> dict:
     from unittest import mock
 
     from escuchito_core import cli, objc_memory, runtime, supervisor
@@ -226,14 +226,18 @@ def run(mode: str, ticks: int, ads_per_scan: int, interval_s: float, warmup: int
                                     scan_timeout=1.0)
 
             # As build_device_side builds it, with standby's out-of-range retry shortened
-            # from up to 60 s so the soak hears thousands of advertisements, not dozens.
+            # from up to 60 s to ``scan_gap_s`` so the soak hears hundreds of thousands of
+            # advertisements, not dozens. Not shorter: bleak builds a CoreBluetooth manager
+            # per scan, and CoreBluetooth tears each one down asynchronously; scans back
+            # to back outran that teardown and its backlog grew by about 1.6 KB a scan,
+            # which a 50 ms gap (still about 1,000 times production's rate) removes.
             device_runtime = DeviceRuntime(
                 paths,
                 link_factory=link_factory,
                 orchestrator_factory=lambda rt_conn: adapter.create_orchestrator(
                     rt_conn, paths, device_runtime),
                 standby_factory=functools.partial(
-                    StandbyManager, reconnect_initial_s=0.001, reconnect_max_s=0.004),
+                    StandbyManager, reconnect_initial_s=scan_gap_s, reconnect_max_s=scan_gap_s),
             )
             device_runtime.start()
             device = DeviceCaptureController(state.conn, paths, sessions, device_runtime, failover)
@@ -261,6 +265,7 @@ def run(mode: str, ticks: int, ads_per_scan: int, interval_s: float, warmup: int
         "elapsed_s": round(elapsed, 1),
         "scans": advertiser.scans,
         "ads": advertiser.ads,
+        "scan_gap_s": scan_gap_s,
         "warmup_ticks": warmup,
         "measured_ticks": last["tick"] - first["tick"],
         "measured_ads": ads,
@@ -280,7 +285,9 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mode", choices=("fixed", "broken"), required=True)
     parser.add_argument("--ticks", type=int, default=4000)
-    parser.add_argument("--ads-per-scan", type=int, default=60)
+    parser.add_argument("--ads-per-scan", type=int, default=150)
+    parser.add_argument("--scan-gap", type=float, default=0.05,
+                        help="seconds between scans (production: up to 60)")
     parser.add_argument("--tick-interval", type=float, default=0.002)
     parser.add_argument("--warmup", type=int, default=None,
                         help="ticks before the first measured sample (default: a quarter)")
@@ -292,7 +299,7 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.ERROR)
     warmup = args.warmup if args.warmup is not None else max(1, args.ticks // 4)
     result = run(args.mode, args.ticks, args.ads_per_scan, args.tick_interval, warmup,
-                 args.samples)
+                 args.samples, args.scan_gap)
     text = json.dumps(result, indent=1)
     if args.json is not None:
         args.json.write_text(text)
