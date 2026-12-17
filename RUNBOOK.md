@@ -47,6 +47,7 @@ npm ci --prefix shell
 ```
 
 - Output artifact: `shell/src-tauri/target/release/bundle/macos/Escuchito.app` (and matching DMG).
+- Binary compatibility (REL-1): `build/binary_compat.py` refuses any Mach-O file in the app that is not arm64 only or that needs a newer macOS than `LSMinimumSystemVersion` (26.0). `package_mac.py` runs it before the DMG and `stage-release.sh` before signing the manifest. A build Mac on a newer macOS can pick up libraries stamped for its own version (a package manager upgrade, a compiler default); such a library stops the core on older Macs, and the automatic updater would deliver it to every Mac. Check any app by hand with `python3 build/binary_compat.py <Escuchito.app>`.
 - Preserved bundle identifier (`PKG-2`): `com.escuchito.desktop`.
 - Preserved local signing identity: `Escuchito Spike Self-Signed` (keeps macOS TCC microphone and Bluetooth permissions intact across upgrades).
 - For shared Rust build caching during development, set `CARGO_TARGET_DIR` to a single scratch folder rather than one `target/` per worktree, and verify at least 10 GiB free disk space before building.

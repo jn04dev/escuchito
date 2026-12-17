@@ -163,12 +163,12 @@ def read_slices(path: Path) -> list[tuple[str, Version | None, str | None]] | No
         found = []
         for i in range(count):
             if wide:
-                cputype, _sub, offset, length = struct.unpack_from(">iiQQ", table, i * entry)
+                cputype, subtype, offset, length = struct.unpack_from(">iiQQ", table, i * entry)
             else:
-                cputype, _sub, offset, length = struct.unpack_from(">iiII", table, i * entry)
+                cputype, subtype, offset, length = struct.unpack_from(">iiII", table, i * entry)
             if offset + length > size or length < 28:
                 raise Malformed(f"slice {i} runs past the end of the file")
-            arch = _cpu_name(cputype, _sub)
+            arch = _cpu_name(cputype, subtype)
             if arch != "arm64":
                 found.append((arch, None, None))  # refused for its architecture; not read further
                 continue
