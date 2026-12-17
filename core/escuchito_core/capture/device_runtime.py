@@ -49,6 +49,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from .. import objc_memory
 from ..db.migrations import open_db
 from ._log import get
 from .device_control import BUTTON_CHAR, ButtonClassifier, HapticWriter, Tap
@@ -216,8 +217,13 @@ class DeviceRuntime:
         self._loop = None
 
     def _run(self) -> None:
-        """The thread body: build everything the loop owns, then run the loop."""
-        loop = asyncio.new_event_loop()
+        """The thread body: build everything the loop owns, then run the loop.
+
+        The loop drains an Objective-C autorelease pool on every pass (``objc_memory``).
+        bleak delivers each Bluetooth advertisement to THIS thread and reads it through
+        PyObjC; on a plain asyncio loop nothing it autoreleased was ever freed, which is
+        how an idle supervisor reached 2.2 GB in a week (1.3.1)."""
+        loop = objc_memory.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
             self.conn = self._conn_factory()

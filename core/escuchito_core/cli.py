@@ -25,6 +25,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import List, Optional
 
+from . import objc_memory
+
 USAGE = ("usage: escuchito-core "
          "{app|supervisor|worker|record|claim|stranded|quarantine|cli} [args...]")
 
@@ -523,6 +525,12 @@ def run_claim(rest: List[str]) -> int:
 # operator is already reading, so stderr-only costs it nothing.
 STATEFUL_ROLES = ("app", "supervisor", "worker", "record", "claim")
 
+# The roles that scan for Bluetooth devices through bleak: the supervisor (standby and
+# capture), the app (pairing, recognising a second device, Empty pendant) and ``claim``.
+# Each installs ``objc_memory``'s NSData fix before its first scan, because bleak reads
+# every advertisement's data through the two NSData operations PyObjC 12.2.1 leaks.
+BLE_ROLES = ("app", "supervisor", "claim")
+
 
 def _install_logging(role: str) -> None:
     """Wire log handlers for this process, once, before the role runs.
@@ -570,6 +578,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"unknown role: {role!r}\n{USAGE}", file=sys.stderr)
         return 2
     _install_logging(role)
+    if role in BLE_ROLES:
+        objc_memory.install_nsdata_buffer_fix()
     try:
         return _dispatch(role, rest)
     except ConfigError as exc:
