@@ -16,6 +16,7 @@ const fine = {
 };
 const ids = inputs => globalStates({ ...fine, ...inputs }).map(state => state.id);
 const model = (status, detail = '') => ({ health: { checks: [{ id: 'model', status, detail }] } });
+const ready = version => ({ enabled: true, state: 'ready', version, last_error: null, retry_at: null, rejected_version: null });
 
 test('nothing shows while all is well', () => {
   assert.deepEqual(ids({}), []);
@@ -50,13 +51,33 @@ test('several states show in one order: transcription, then the model, then the 
     ['transcription-stopped', 'no-model', 'low-disk']);
 });
 
+test('a verified update waiting for an idle window is a quiet notice, on every page', () => {
+  for (const name of ['home', 'settings', 'reader']) {
+    const [state] = globalStates({ ...fine, route: { name }, updates: { auto: ready('1.3.0') } });
+    assert.deepEqual(state, { id: 'update-ready', tone: 'info', version: '1.3.0' }, name);
+  }
+  for (const auto of [{ ...ready('1.3.0'), enabled: false }, { ...ready('1.3.0'), state: 'downloading' }, ready(null), null]) {
+    assert.deepEqual(ids({ updates: { auto } }), [], JSON.stringify(auto));
+  }
+  assert.deepEqual(ids({ coreStopped: true, updates: { auto: ready('1.3.0') } }), ['core-stopped'], 'a stopped core shows alone');
+});
+
+test('the start after a swap says Updated to version X until that version is dismissed', () => {
+  const completed = { from_version: '1.2.0', version: '1.3.0' };
+  assert.deepEqual(globalStates({ ...fine, updates: { completed } }), [{ id: 'update-done', tone: 'info', version: '1.3.0' }]);
+  assert.deepEqual(ids({ updates: { completed }, dismissedUpdate: '1.3.0' }), []);
+  assert.deepEqual(ids({ updates: { completed }, dismissedUpdate: '1.2.0' }), ['update-done']);
+  assert.deepEqual(ids({ updates: { completed: null } }), []);
+  assert.deepEqual(ids({ updates: { completed, auto: ready('1.4.0') } }), ['update-done', 'update-ready']);
+});
+
 function draw(states, language = 'en') {
   const doc = createDocument();
   const host = doc.createElement('div');
   const i18n = strictI18n({ shell: { en, es } });
   i18n.setLanguage(language);
   const pressed = [];
-  const actions = { retryCore: () => pressed.push('retry'), restartTranscription: () => pressed.push('restart'), openModelSettings: () => pressed.push('model') };
+  const actions = { retryCore: () => pressed.push('retry'), restartTranscription: () => pressed.push('restart'), openModelSettings: () => pressed.push('model'), dismissUpdated: () => pressed.push('dismiss') };
   renderBanners(host, states, { ...dom(doc), t: i18n.forModule('shell'), locale: i18n.locale(), actions });
   return { host, pressed };
 }
@@ -87,6 +108,21 @@ test('the core stopped is an alert with Retry connection; a failed model shows t
   assert.equal(failed.host.querySelector('.banner-detail').textContent, 'The speech model failed to load');
 });
 
+test('the update notices name the version in both languages; only the done one has an action, Dismiss', () => {
+  const states = globalStates({ ...fine, updates: { auto: ready('1.3.0'), completed: { from_version: '1.2.0', version: '1.3.0' } } });
+  const { host, pressed } = draw(states);
+  const [done, waiting] = host.querySelectorAll('.banner');
+  assert.deepEqual([done.className, waiting.className], ['banner banner-info', 'banner banner-info']);
+  assert.equal(done.querySelector('.banner-title').textContent, 'Updated to version 1.3.0');
+  assert.equal(waiting.querySelector('.banner-body').textContent, 'Escuchito will restart to install version 1.3.0 next time it is idle.');
+  assert.equal(waiting.querySelector('button'), null);
+  done.querySelector('button').click();
+  assert.deepEqual(pressed, ['dismiss']);
+  const spanish = draw(states, 'es').host.querySelectorAll('.banner');
+  assert.equal(spanish[0].querySelector('.banner-title').textContent, 'Actualizado a la versión 1.3.0');
+  assert.equal(spanish[1].querySelector('.banner-title').textContent, 'Actualización lista');
+});
+
 test('a banner that is busy disables its action and says so', () => {
   const states = globalStates({ ...fine, status: { transcription_stopped: true } }).map(state => ({ ...state, busy: true }));
   const { host } = draw(states);
@@ -97,13 +133,15 @@ test('a banner that is busy disables its action and says so', () => {
 
 test('every banner, busy or not, renders in English and Spanish through the strict translator (keys held in a table)', () => {
   const all = globalStates({ ...fine, coreStopped: false, status: { transcription_stopped: true }, ...model('error', 'x'), storage: { disk: { free_bytes: 1e9, floor_gb: 5, low: true } } })
-    .concat(globalStates({ ...fine, ...model('warning') }), globalStates({ ...fine, coreStopped: true }));
-  assert.deepEqual(all.map(state => state.id).sort(), ['core-stopped', 'low-disk', 'model-failed', 'no-model', 'transcription-stopped']);
+    .concat(globalStates({ ...fine, ...model('warning') }), globalStates({ ...fine, coreStopped: true }),
+      globalStates({ ...fine, updates: { auto: ready('1.3.0'), completed: { from_version: '1.2.0', version: '1.3.0' } } }));
+  assert.deepEqual(all.map(state => state.id).sort(),
+    ['core-stopped', 'low-disk', 'model-failed', 'no-model', 'transcription-stopped', 'update-done', 'update-ready']);
   for (const language of ['en', 'es']) {
     for (const busy of [false, true]) {
       const { host } = draw(all.map(state => ({ ...state, busy })), language);
       const words = [...host.querySelectorAll('.banner-title, .banner-body, button')].map(node => node.textContent);
-      assert.equal(words.length, 14, language);
+      assert.equal(words.length, 19, language);
       assert.ok(words.every(Boolean), `${language}: ${words.join(' | ')}`);
     }
   }

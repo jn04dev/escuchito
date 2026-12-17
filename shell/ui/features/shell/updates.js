@@ -1,7 +1,10 @@
 // In-app update controller shared between the top bar badge, More/tray menu, and Settings.
 // Keeps quiet startup checks non-blocking and fail-silent while offline, tracks live download
 // progress through `job_progress`, and triggers clean app exit once the core hands off to the
-// detached atomic swapper.
+// detached atomic swapper. The core's idle auto-updater (`auto` in updater.status) uses the same
+// `updater.install` job, so an automatic install quits the window the same way; its background
+// download (`updater.auto_download`) only asks for a fresh status when it ends. `completed` names
+// the version a swap just installed (the "Updated to version X" notice).
 
 const STARTUP_DELAY_MS = 3_000;
 
@@ -17,7 +20,10 @@ const EMPTY_STATE = Object.freeze({
   blocked_reason: null,
   install_eligible: true,
   install_ineligible_reason: null,
+  auto: null,
+  completed: null,
 });
+const AUTO_DOWNLOAD = 'updater.auto_download';
 
 export function createUpdateController({ env, rpc, call, events, onWindowEvent, onChange, onOpenUpdates }) {
   let state = { ...EMPTY_STATE };
@@ -36,6 +42,8 @@ export function createUpdateController({ env, rpc, call, events, onWindowEvent, 
       ...state,
       available: state.available ? { ...state.available } : null,
       progress: state.progress ? { ...state.progress } : null,
+      auto: state.auto ? { ...state.auto } : null,
+      completed: state.completed ? { ...state.completed } : null,
     };
   }
 
@@ -115,6 +123,10 @@ export function createUpdateController({ env, rpc, call, events, onWindowEvent, 
   }
 
   events.on('job_progress', job => {
+    if (job?.kind === AUTO_DOWNLOAD) {
+      if (['done', 'failed', 'cancelled'].includes(job.state)) refresh();
+      return;
+    }
     if (job?.kind === 'updater.check') {
       if (job.state === 'done' && job.result) apply(job.result);
       else if (job.state === 'failed') {

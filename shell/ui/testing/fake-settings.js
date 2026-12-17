@@ -5,7 +5,7 @@ import { refuse } from './fake-library.js';
 
 const SPEECH_MODEL = 'parakeet-ultra-Q8_0';
 const CHOICES = { language: ['en', 'es'], appearance: ['system', 'light', 'dark'], source: ['mic', 'omi'], audio_retention_days: [30, 90, 365, null] };
-const BOOLEANS = ['onboarding_complete', 'consent_accepted', 'standby_enabled', 'suggest_names', 'notice_1_0_0_shown'];
+const BOOLEANS = ['onboarding_complete', 'consent_accepted', 'standby_enabled', 'suggest_names', 'notice_1_0_0_shown', 'auto_update_when_idle'];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const whole = value => Number.isInteger(value) && typeof value === 'number';
 

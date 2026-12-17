@@ -123,7 +123,12 @@ export function appCore({ flags, settings, setSettings, push, jobs, schedule, no
     install_ineligible_reason: null,
   };
   const updateBlockedReason = () => (appState() !== 'idle' ? 'Finish active recording before installing update.' : null);
-  const updaterSnapshot = () => ({ ...updateState, blocked_reason: updateBlockedReason() });
+  // The core's idle auto-updater, as a fresh start with nothing to do reports it.
+  const autoUpdate = () => {
+    const enabled = settings().auto_update_when_idle !== false;
+    return { enabled, state: enabled ? 'idle' : 'off', version: null, last_error: null, retry_at: null, rejected_version: null };
+  };
+  const updaterSnapshot = () => ({ ...updateState, blocked_reason: updateBlockedReason(), auto: autoUpdate(), completed: null });
 
   const handlers = {
     ping: () => ({ version, ok: true }),

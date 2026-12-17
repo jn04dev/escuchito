@@ -48,6 +48,12 @@ export default {
   updatesVerifying: 'Verificando firma e integridad de la actualización…',
   updatesInstalling: 'Reemplazando la app y reiniciando Escuchito…',
   updatesFailed: 'No se pudo buscar o instalar la actualización: {reason}',
+  updatesAutoDownloading: 'Descargando la versión {version} en segundo plano…',
+  updatesAutoReady: 'La versión {version} está lista. Escuchito se reiniciará para instalarla la próxima vez que esté inactivo.',
+  updatesAutoRejected: 'La versión {version} no pasó la verificación, así que no se instalará automáticamente.',
+  updatesAutoRetry: 'El último intento de actualización automática no terminó. Escuchito lo volverá a intentar más tarde.',
+  autoUpdate: 'Instalar actualizaciones automáticamente',
+  autoUpdateHelp: 'Cuando Escuchito esté inactivo, descargará y verificará las actualizaciones y luego se reiniciará para instalarlas. Nunca se reinicia durante una grabación, una transcripción o una sincronización.',
 
   dayParts: 'Horas de inicio',
   morning: 'Mañana',

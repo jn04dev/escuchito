@@ -48,6 +48,12 @@ export default {
   updatesVerifying: 'Verifying release signature and integrity…',
   updatesInstalling: 'Swapping bundle and restarting Escuchito…',
   updatesFailed: 'Update check or install failed: {reason}',
+  updatesAutoDownloading: 'Downloading version {version} in the background…',
+  updatesAutoReady: 'Version {version} is ready. Escuchito will restart to install it next time it is idle.',
+  updatesAutoRejected: 'Version {version} did not pass verification, so it will not be installed automatically.',
+  updatesAutoRetry: 'The last automatic update attempt did not finish. Escuchito will try again later.',
+  autoUpdate: 'Install updates automatically',
+  autoUpdateHelp: 'When Escuchito is idle, it downloads and verifies updates, then restarts to install them. It never restarts during a recording, a transcription or a sync.',
 
   dayParts: 'Start times',
   morning: 'Morning',
