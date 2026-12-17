@@ -51,6 +51,14 @@ export default {
   yes: 'Yes',
   notThem: 'Not them',
 
+  // An auto-matched speaker (v1.3, Settings: Auto-match voices I know well).
+  autoMatched: 'Auto-matched',
+  autoMatchedHint: 'Escuchito named this voice by itself because it closely matches this person\'s saved voice. Undo if it is someone else.',
+  autoUndo: 'Undo',
+  autoKeep: 'Keep',
+  undoAutoUndo: 'Undo removing the match',
+  undoAutoKeep: 'Undo keeping the match',
+
   // Moving a turn (SPK-7).
   moveTurn: 'Move this turn of {speaker} to another speaker',
   moveTo: 'Move to {speaker}',

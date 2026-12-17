@@ -51,6 +51,14 @@ export default {
   yes: 'Sí',
   notThem: 'No es',
 
+  // Un hablante identificado automáticamente (v1.3, Configuración: Identificar solas las voces que conozco bien).
+  autoMatched: 'Identificado automáticamente',
+  autoMatchedHint: 'Escuchito puso este nombre por sí solo porque la voz se parece mucho a la voz guardada de esta persona. Deshazlo si es otra persona.',
+  autoUndo: 'Deshacer',
+  autoKeep: 'Conservar',
+  undoAutoUndo: 'Deshacer quitar la identificación',
+  undoAutoKeep: 'Deshacer conservar la identificación',
+
   // Mover un turno (SPK-7).
   moveTurn: 'Pasar este turno de {speaker} a otro hablante',
   moveTo: 'Pasar a {speaker}',

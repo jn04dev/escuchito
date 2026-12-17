@@ -98,14 +98,6 @@ def key(conn, model: str) -> list:
     return [int(row[0]), int(row[1])]
 
 
-def by_person(conn, model: str) -> dict:
-    """``{person id: [voiceprint, ...]}`` of ``model``, for ``suggest.choose``."""
-    out: dict = {}
-    for pid, blob in conn.execute("SELECT person_id, vector FROM voiceprints WHERE model = ? ORDER BY id", (model,)):
-        out.setdefault(int(pid), []).append(np.frombuffer(blob, dtype="<f4"))
-    return out
-
-
 def taken_from(conn, model: str) -> set:
     """The speakers a voiceprint of ``model`` was taken from."""
     return {int(r[0]) for r in conn.execute(

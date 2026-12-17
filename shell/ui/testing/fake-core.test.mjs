@@ -28,8 +28,8 @@ const SAMPLES = {
   'library.audio': { session_id: 101 }, 'library.retry_summary': { id: 102 }, 'library.retry_part': { segment_id: 1042 },
   'speakers.name': { speaker_id: 1013, name: 'Teo Ensayo' }, 'speakers.unname': { speaker_id: 1011 }, 'speakers.merge': { speaker_id: 1022, into_speaker_id: 1021 },
   'speakers.undo': { session_id: 101 },
-  'speakers.suggestion': { session_id: 101 }, 'speakers.dismiss': { speaker_id: 1023 }, 'speakers.retry': { session_id: 103 },
-  'people.rename': { person_id: 3, name: 'Mara M.' }, 'people.delete': { person_id: 4 }, 'people.delete_voiceprints': { confirm: true },
+  'speakers.suggestion': { session_id: 101 }, 'speakers.auto': { speaker_id: 1122, answer: 'keep' }, 'speakers.dismiss': { speaker_id: 1023 }, 'speakers.retry': { session_id: 103 },
+  'people.rename': { person_id: 3, name: 'Mara M.' }, 'people.delete': { person_id: 2 }, 'people.delete_voiceprints': { confirm: true },
   'export.write': { ids: [101], format: 'text' }, 'models.download': { id: '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced' },
   'models.cancel': { id: 'parakeet-ultra-Q8_0' },
   'usb.resolve_volume': { path: '/Volumes/IC_RECORDER/REC_FILE' },
@@ -42,7 +42,7 @@ const SAMPLES = {
 };
 
 test('the fake core serves exactly the methods of appendix B, as services.py lists them', () => {
-  assert.equal(APPENDIX_B.length, 60);
+  assert.equal(APPENDIX_B.length, 61);
   assert.deepEqual(setup().core.methods(), APPENDIX_B);
 });
 

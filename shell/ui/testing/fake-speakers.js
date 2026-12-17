@@ -47,14 +47,14 @@ export function createSpeakerService({ data, settings, recording, findSpeaker, p
   // has a voiceprint of the current model.
   const shown = s => {
     const p = s.suggestion && s.person_id == null && !s.merged_into ? person(s.suggestion.person_id) : null;
-    return p && voiceprints(p) > 0 ? { person_id: p.id, name: p.name, score: s.suggestion.score } : null;
+    return p && voiceprints(p) > 0 ? { person_id: p.id, name: p.name, score: s.suggestion.score, margin: s.suggestion.margin ?? null } : null;
   };
   // edits.py:132-134 `_set_person`: a name is the speaker's and every speaker's merged into it.
   const setPerson = (r, speaker, id) => { for (const s of r.speakers) if (s === speaker || s.merged_into === speaker.id) s.person_id = id; };
   // edit_state.py:13-29 `snapshot`: a recording's speakers (their talk included) and the
   // speaker of each line.
   const snapshot = r => ({
-    speakers: r.speakers.map(s => ({ s, person_id: s.person_id, merged_into: s.merged_into, dismissed: s.dismissed, suggestion: s.suggestion, talk_s: s.talk_s })),
+    speakers: r.speakers.map(s => ({ s, person_id: s.person_id, merged_into: s.merged_into, dismissed: s.dismissed, suggestion: s.suggestion, talk_s: s.talk_s, auto: s.auto })),
     lines: r.lines.map(line => [line, line.speaker_id]),
   });
   // edit_state.py:81-91 `talk`: the seconds the lines cover, overlaps counted once.
@@ -71,7 +71,10 @@ export function createSpeakerService({ data, settings, recording, findSpeaker, p
     for (const { s, person_id, merged_into, dismissed } of before.speakers) {
       const moved = before.lines.some(([line, id]) => (id === s.id) !== (line.speaker_id === s.id));
       if (moved) s.talk_s = talk(before.lines.map(([line]) => line).filter(line => line.speaker_id === s.id));
-      if (moved || s.person_id !== person_id || s.merged_into !== merged_into || s.dismissed !== dismissed) s.suggestion = null;
+      if (moved || s.person_id !== person_id || s.merged_into !== merged_into || s.dismissed !== dismissed) {
+        s.suggestion = null;
+        s.auto = false;   // edit_state.py `settle`: the speaker's mark, auto-match included, is cleared
+      }
     }
   };
   // edit_state.py:32-45 `restore`, for Undo.
@@ -226,6 +229,18 @@ export function createSpeakerService({ data, settings, recording, findSpeaker, p
       return { session_id: id, undone: done.kind };
     },
     'speakers.suggestion': suggestion,
+    // service.py `auto`, edits.py `Editor.auto` (v1.3): answer an auto-matched speaker, Undo
+    // (the name goes) or Keep (it stays, confirmed); refused for a speaker not auto-matched.
+    'speakers.auto': given => {
+      if (given?.answer !== 'undo' && given?.answer !== 'keep') refuse('Refused', 'answer must be "undo" or "keep"');
+      return edit(given.speaker_id, given.answer === 'keep' ? 'auto_keep' : 'auto_undo', (r, speaker) => {
+        if (!speaker.auto || speaker.person_id == null) refuse('Refused', `speaker ${speaker.id} is not auto-matched`);
+        const personId = speaker.person_id;
+        if (given.answer === 'undo') setPerson(r, speaker, null);
+        speaker.auto = false;
+        return { person_id: personId, answer: given.answer };
+      });
+    },
     'speakers.dismiss': given => edit(given?.speaker_id, 'dismiss', (r, speaker) => {
       // edits.py:232-233: a dismissed speaker is not dismissed again.
       if (speaker.dismissed) refuse('Refused', `speaker ${speaker.id} is already dismissed`);

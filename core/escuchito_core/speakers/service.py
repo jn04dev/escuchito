@@ -1,4 +1,4 @@
-"""The ``speakers.*`` methods: ``queue``, ``name``, ``unname``, ``merge``, ``move_turn``, ``undo``, ``suggestion``, ``dismiss``, ``retry`` (SPK-6 to SPK-12; spec appendix B).
+"""The ``speakers.*`` methods: ``queue``, ``name``, ``unname``, ``merge``, ``move_turn``, ``undo``, ``suggestion``, ``auto``, ``dismiss``, ``retry`` (SPK-6 to SPK-12; spec appendix B; ``auto`` from v1.3).
 
 A service module of the service list (``services.py``, plan 6.2), filled by lane L12.
 Every call is short (no job). A refused request raises ``people.Refused`` (a
@@ -16,11 +16,14 @@ what the row below adds, and moves the library's change mark (``library_changed`
 | ``dismiss`` | ``speaker_id`` | |
 | ``suggestion`` | ``session_id``: read | ``suggestions`` (each ``speaker_id``, ``person_id``, ``name``, ``score``) |
 | ``suggestion`` | ``speaker_id``, ``person_id``, ``answer`` (``yes`` or ``not_them``) | ``person_id``, ``answer`` |
+| ``auto`` | ``speaker_id``, ``answer`` (``undo`` or ``keep``) of an auto-matched speaker | ``person_id``, ``answer`` |
 | ``undo`` | ``session_id``; ``closed: true`` when the reader closes it | ``undone``; or ``closed`` |
 | ``retry`` | ``session_id`` of a recording whose speakers are ``failed`` | ``status`` (``pending``) |
 
 ``suggestion`` (an offered "Sounds like", with the person's name) is shown, and
-answered, only while the Settings switch ``suggest_names`` is on (SPK-9, SPK-10).
+answered, only while the Settings switch ``suggest_names`` is on (SPK-9, SPK-10). An
+auto-match (``auto_match``) is a name, not an offer: it is answered (``auto``) whatever
+the switches say, so turning auto-matching off never strands one the user cannot undo.
 """
 from __future__ import annotations
 
@@ -185,6 +188,16 @@ def handlers(ctx) -> dict:
         with closing(ctx.conn()) as conn:
             return editor.answer(conn, p.get("speaker_id"), p.get("person_id"), yes=answer == "yes", now=_now())
 
+    def auto(params):
+        """Answer an auto-match: ``undo`` (not them) or ``keep`` (confirmed)."""
+        p = _params(params)
+        answer = p.get("answer")
+        if answer not in ("undo", "keep"):
+            raise Refused('answer must be "undo" or "keep"')
+        with closing(ctx.conn()) as conn:
+            return editor.auto(conn, p.get("speaker_id"), keep=answer == "keep", now=_now())
+
     return {"speakers.queue": queue, "speakers.name": name, "speakers.unname": unname,
             "speakers.merge": merge, "speakers.move_turn": move_turn, "speakers.undo": undo,
-            "speakers.suggestion": suggestion, "speakers.dismiss": dismiss, "speakers.retry": retry}
+            "speakers.suggestion": suggestion, "speakers.auto": auto, "speakers.dismiss": dismiss,
+            "speakers.retry": retry}

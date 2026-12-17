@@ -1,5 +1,6 @@
 // Speakers (UI-13): the switch "Suggest names for voices I have named" (SPK-9, `suggest_names`,
-// off by default) with the plain words the spec asks beside it; the clustering threshold
+// off by default) with the plain words the spec asks beside it; "Auto-match voices I know well"
+// (v1.3, `auto_approve_speakers`, off by default); the clustering threshold
 // (SPK-14, `speaker_threshold`: 0.7 to 1.1, default 0.8; it applies from the next labelling job,
 // and recordings already labelled do not change: SPK-T); and the people with their saved
 // voices (people.js: SPK-8, SPK-16).
@@ -20,6 +21,19 @@ export function mountSpeakers(body, ctx) {
   });
   const suggestSaver = createSaver(ctx, 'suggest_names', suggestRow.status, settings => { toggle.checked = settings.suggest_names === true; });
   toggle.addEventListener('change', () => suggestSaver.save({ suggest_names: toggle.checked }));
+
+  // v1.3: auto-match (`auto_approve_speakers`, off by default). It acts only while Suggest names
+  // is on (the core's voiceprint step does no voice work otherwise), so it is shown disabled then.
+  const autoToggle = h('input', { type: 'checkbox', id: 'settings-auto-approve', role: 'switch', 'aria-describedby': 'settings-help-auto_approve_speakers' });
+  const autoRow = settingRow(ctx, {
+    key: 'auto_approve_speakers', label: t('autoApprove'), labelFor: autoToggle.id, help: t('autoApproveHelp'),
+    control: h('span', { class: 'switch' }, autoToggle),
+  });
+  const autoSaver = createSaver(ctx, 'auto_approve_speakers', autoRow.status, settings => {
+    autoToggle.checked = settings.auto_approve_speakers === true;
+    autoToggle.disabled = settings.suggest_names !== true;
+  });
+  autoToggle.addEventListener('change', () => autoSaver.save({ auto_approve_speakers: autoToggle.checked }));
 
   const slider = h('input', { type: 'range', id: 'settings-speaker-threshold', min: '0.7', max: '1.1', step: '0.01', 'aria-describedby': 'settings-help-speaker_threshold' });
   const shown = h('output', { class: 'threshold-value', for: slider.id });
@@ -46,9 +60,9 @@ export function mountSpeakers(body, ctx) {
   slider.addEventListener('change', () => thresholdSaver.save({ speaker_threshold: Number(slider.value) }));
   reset.addEventListener('click', () => thresholdSaver.save({ speaker_threshold: DEFAULT_THRESHOLD }));
 
-  body.append(suggestRow.row, thresholdRow.row);
+  body.append(suggestRow.row, autoRow.row, thresholdRow.row);
   const people = mountPeople(body, ctx);
-  const sync = () => { suggestSaver.sync(); thresholdSaver.sync(); };
+  const sync = () => { suggestSaver.sync(); autoSaver.sync(); thresholdSaver.sync(); };
   sync();
   const off = app.state.on(sync);
   return { unmount() { off(); people.unmount(); } };

@@ -42,6 +42,7 @@ export const SETTINGS = Object.freeze({
   source: 'mic', transcripts_dir: '/fake-core/export', deleted_retention_days: 30, model: 'parakeet-ultra-Q8_0',
   standby_enabled: true, watch_folders: [], usb_recorders: [], audio_retention_days: 30, day_parts: ['04:00', '12:00', '17:00', '22:00'],
   suggest_names: false, speaker_threshold: 0.8, disk_free_floor_gb: 5, notice_1_0_0_shown: true,
+  auto_approve_speakers: false,
 });
 
 export function createFakeCore({ settings: given = {}, state = [], empty = false, handlers: overrides = {}, schedule = (fn, ms) => setTimeout(fn, ms) } = {}) {

@@ -122,7 +122,7 @@ export function createLibraryService({ data, settings, push, enqueue, jobs }) {
     const { speakers: _counted, source: _source, audio_kept: _kept, no_speech: _none, ...head } = item(r);
     return {
       ...head, kind: r.kind, day, part, clock, language: r.language, transcript_path: `/fake-core/library/${r.id}.md`,
-      rows, speakers: r.speakers.filter(s => !s.merged_into).map(s => ({ ...ref(r, s.id), talk_s: s.talk_s, clip: s.clip, clip_at_s: s.clip_at_s, dismissed: s.dismissed })),
+      rows, speakers: r.speakers.filter(s => !s.merged_into).map(s => ({ ...ref(r, s.id), talk_s: s.talk_s, clip: s.clip, clip_at_s: s.clip_at_s, dismissed: s.dismissed, auto: Boolean(s.auto && s.person_id != null) })),
       speakers_status: r.speakers_status,
       speakers_reason: r.speakers_status === 'no_audio' ? 'no_audio' : r.audio === 'expired' && r.speakers_status !== 'ready' ? 'expired' : null,
       audio: { state: r.audio, player: r.audio === 'kept', files },

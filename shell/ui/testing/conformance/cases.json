@@ -1,6 +1,6 @@
 {
  "about": "Synthetic requests and capture transitions run through the real core's handlers (core_answers.py) and through the fake core (conformance.test.mjs). Edit this table, then run core_answers.py --write from core/.",
- "settings": {"language": "en", "appearance": "light", "onboarding_step": 5, "onboarding_complete": true, "consent_accepted": true, "source": "mic", "transcripts_dir": "/fake-core/export", "deleted_retention_days": 30, "model": "parakeet-ultra-Q8_0", "standby_enabled": true, "watch_folders": [], "usb_recorders": [], "audio_retention_days": 30, "day_parts": ["04:00", "12:00", "17:00", "22:00"], "suggest_names": false, "speaker_threshold": 0.8, "disk_free_floor_gb": 5, "notice_1_0_0_shown": true},
+ "settings": {"language": "en", "appearance": "light", "onboarding_step": 5, "onboarding_complete": true, "consent_accepted": true, "source": "mic", "transcripts_dir": "/fake-core/export", "deleted_retention_days": 30, "model": "parakeet-ultra-Q8_0", "standby_enabled": true, "watch_folders": [], "usb_recorders": [], "audio_retention_days": 30, "day_parts": ["04:00", "12:00", "17:00", "22:00"], "suggest_names": false, "speaker_threshold": 0.8, "disk_free_floor_gb": 5, "notice_1_0_0_shown": true, "auto_approve_speakers": false},
  "calls": [
   {"name": "export markdown", "method": "export.write", "params": {"ids": [1, 2], "format": "markdown"}, "state": "idle"},
   {"name": "export text without names or times", "method": "export.write", "params": {"ids": [3], "format": "text", "names": false, "timestamps": false}, "state": "idle"},

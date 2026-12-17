@@ -407,9 +407,11 @@ class AppService:
                 conn = self._conn()
                 try: review.remember_output_root(conn, old_paths.transcripts_dir)
                 finally: conn.close()
-            if old_settings.suggest_names and not candidate.suggest_names:
+            if ((old_settings.suggest_names and not candidate.suggest_names)
+                    or (old_settings.auto_approve_speakers and not candidate.auto_approve_speakers)):
                 # SPK-9: written under the store's write lock, under which the voiceprint
-                # step reads the switch, so no step acts on "on" once this has returned.
+                # step reads the switch, so no step acts on "on" once this has returned
+                # (and, from v1.3, no step auto-matches once auto-matching is off).
                 conn = self._conn()
                 try:
                     with immediate_transaction(conn): save_settings(old_paths.home, candidate)

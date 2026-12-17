@@ -54,7 +54,7 @@ MODULES = (
     (retry_service, frozenset({"library.retry_part"})),
     (speakers_service, frozenset({"speakers.queue", "speakers.name", "speakers.unname",
                                   "speakers.merge", "speakers.move_turn", "speakers.undo",
-                                  "speakers.suggestion", "speakers.dismiss", "speakers.retry"})),
+                                  "speakers.suggestion", "speakers.auto", "speakers.dismiss", "speakers.retry"})),
     (people_service, frozenset({"people.list", "people.rename", "people.delete",
                                 "people.delete_voiceprints"})),
     (export_service, frozenset({"export.write"})),

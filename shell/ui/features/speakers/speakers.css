@@ -53,6 +53,11 @@
 .speaker-offer-text { color: var(--dusk); font-size: var(--text-small); }
 .speaker-offer-actions { display: inline-flex; gap: var(--space-1); }
 .speaker-offer .button { min-height: 24px; padding: 0 var(--space-2); font-size: var(--text-small); }
+/* An auto-matched speaker (v1.3): the same quiet line as an offer, with Undo and Keep. */
+.speaker-auto { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 0 var(--space-1) var(--space-1); }
+.speaker-auto-text { color: var(--dusk); font-size: var(--text-small); }
+.speaker-auto-actions { display: inline-flex; gap: var(--space-1); }
+.speaker-auto .button { min-height: 24px; padding: 0 var(--space-2); font-size: var(--text-small); }
 
 /* The name field with the known names offered (SPK-6): the offers open in the flow, so a
    scrolling strip never clips them */

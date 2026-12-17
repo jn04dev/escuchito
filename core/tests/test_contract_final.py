@@ -76,6 +76,8 @@ EXPECTED_METHODS = frozenset({
     "updater.check",
     "updater.install",
     "updater.cancel",
+    # New in 1.3.0 (auto-matched speakers: Undo or Keep)
+    "speakers.auto",
 })
 
 REMOVED_METHODS = frozenset({

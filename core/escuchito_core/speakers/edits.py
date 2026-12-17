@@ -1,8 +1,8 @@
 """Speaker edits and the one-step Undo of the open recording (SPK-6, SPK-7, SPK-12, SPK-16).
 
 THE EDITS. Name (with a typed name, creating the person if new, or a known person),
-un-name, merge two speakers, move a turn, dismiss a voice from the queue, and answer a
-suggestion. Each persists at once: one transaction that also moves the library's change
+un-name, merge two speakers, move a turn, dismiss a voice from the queue, answer a
+suggestion, and (v1.3) answer an auto-match: Undo or Keep (``auto_match``). Each persists at once: one transaction that also moves the library's change
 mark, so the front end refreshes. An edit of a recording in Deleted or the Trash is
 refused: nothing new is done for it.
 
@@ -52,7 +52,7 @@ from typing import Optional
 
 from ..db.tx import immediate_transaction
 from ..library import change_mark
-from . import edit_state, people, stale_clips, store, suggest, voiceprints
+from . import auto_match, edit_state, people, stale_clips, store, suggest, voiceprints
 from .people import Refused
 
 log = logging.getLogger(__name__)
@@ -250,6 +250,23 @@ class Editor:
                          ("accepted" if yes else "rejected", sp["id"], pid))
             return {"person_id": pid, "answer": "yes" if yes else "not_them"}, []
         return self._edit(conn, speaker_id, "suggestion", change)
+
+    def auto(self, conn, speaker_id, *, keep: bool, now: str) -> dict:
+        """Answer an auto-match (``auto_match``): **Undo** (``keep=False``) removes the name
+        and stores the pair ``rejected`` (``edit_state.settle``), so it is never matched or
+        offered again; **Keep** confirms it: the mark that held it back from the profile goes,
+        and the worker's step takes a voiceprint as for a name the user gave. Either is an
+        edit the one-step Undo reverts."""
+        def change(conn, sp):
+            pid = auto_match.auto_person(conn, sp["id"])
+            if pid is None:
+                raise Refused(f"speaker {sp['id']} is not auto-matched")
+            if keep:
+                voiceprints.set_marks(conn, [sp["id"]], {})
+            else:
+                self._set_person(conn, sp, None)
+            return {"person_id": pid, "answer": "keep" if keep else "undo"}, []
+        return self._edit(conn, speaker_id, "auto_keep" if keep else "auto_undo", change)
 
     def undo(self, conn, session_id, *, closed: bool = False) -> dict:
         """Revert the last edit, if it was of ``session_id``. With ``closed`` the reader

@@ -2,6 +2,7 @@
  "settings_fields": [
   "appearance",
   "audio_retention_days",
+  "auto_approve_speakers",
   "consent_accepted",
   "day_parts",
   "deleted_retention_days",
