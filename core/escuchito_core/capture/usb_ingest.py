@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from ..objc_memory import autorelease_pool
 from ..pipeline._timeutil import iso as _iso, now as _default_now
 from ..pipeline.audio_tree import AudioTreeFolderSource, extract_file_recorded_at
 from ..pipeline.ingest import PriorityWorkQueue, WatchIngest
@@ -237,8 +238,13 @@ class UsbVolumeIngest:
         cleanup = _start_workspace_mount_observer(wakeup)
         try:
             while not stop.is_set():
+                # One drained pool per poll: the volume probe asks Foundation for each
+                # mounted volume's resource values, every few seconds, on a thread that has
+                # no pool of its own, so without this every answer is kept until the
+                # worker exits (objc_memory).
                 try:
-                    self.poll_once()
+                    with autorelease_pool():
+                        self.poll_once()
                 except Exception:
                     log.exception("USB volume watcher poll failed")
                 if sleep is not None:

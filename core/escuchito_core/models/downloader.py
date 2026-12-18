@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from .. import tls
 from . import store
 from .store import ModelError
 
@@ -114,8 +115,16 @@ def _attempt(job, item: dict, stream, have: int, report) -> None:
 def opener(item: dict) -> urllib.request.OpenerDirector:
     """The opener of one download of ``item``: redirects only to the catalogue's hosts, and
     no proxy (an empty ``ProxyHandler`` replaces the one that reads the system's and the
-    environment's settings), so the only connection made is to those hosts (NFR-5, M7)."""
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _CatalogueHosts(item))
+    environment's settings), so the only connection made is to those hosts (NFR-5, M7).
+    Its https connections trust ``tls.default_ssl_context()``; when no trusted authority is
+    found the download fails at once, since trying again would not help."""
+    try:
+        context = tls.default_ssl_context()
+    except tls.NoTrustedCertificates as exc:
+        raise ModelError(f"the download of {item['id']} could not start: {exc}") from exc
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                       urllib.request.HTTPSHandler(context=context),
+                                       _CatalogueHosts(item))
 
 
 class _CatalogueHosts(urllib.request.HTTPRedirectHandler):

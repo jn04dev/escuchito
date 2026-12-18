@@ -4,7 +4,7 @@ A private, local-first macOS desktop recorder and transcription application for 
 
 Escuchito captures audio locally, transcribes and diarizes on device, and keeps searchable, speaker-labelled transcripts on your Mac. Audio, transcripts, and voiceprints stay on device. Nothing leaves the Mac except model downloads you start yourself and signed update checks, and there is no telemetry.
 
-Escuchito 1.3.0 targets Apple Silicon Macs running macOS 26.0 or later, including 8 GB models: transcription and speaker labelling work on 10-minute pieces, and the whole app (window included) peaked at 817 MiB on a 3-hour recording with speakers, against a 1,024 MiB budget.
+Escuchito 1.3.1 targets Apple Silicon Macs running macOS 26.0 or later, including 8 GB models: transcription and speaker labelling work on 10-minute pieces, and the whole app (window included) peaked at 817 MiB on a 3-hour recording with speakers, against a 1,024 MiB budget.
 
 ## Features
 
