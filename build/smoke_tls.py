@@ -57,6 +57,8 @@ def openssl_dir(core: Path) -> str | None:
 
 
 def sandbox(ssldir: str, folder: Path) -> list[str]:
+    """``sandbox-exec`` with the profile; it matches canonical paths, so each is resolved."""
+    ssldir = os.path.realpath(ssldir)
     profile = folder / "hide-openssl-defaults.sb"
     profile.write_text(PROFILE, encoding="ascii")
     return ["sandbox-exec", "-D", f"OPENSSLDIR={ssldir}",

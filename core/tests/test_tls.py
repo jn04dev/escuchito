@@ -154,6 +154,7 @@ class FallbackTests(unittest.TestCase):
 
     def test_a_hashed_compiled_in_folder_counts(self):
         with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "00000000.0").symlink_to(Path(folder, "00000000.0"))  # a loop: skipped
             Path(folder, "0123abcd.0").write_text(first_authority_pem(), encoding="ascii")
             with Defaults(capath=folder) as defaults:
                 assert_strict(self, tls.default_ssl_context())
@@ -164,6 +165,7 @@ class FallbackTests(unittest.TestCase):
             Path(folder, "README").write_text("not a certificate\n", encoding="ascii")
             Path(folder, "0123abcd.0").mkdir()  # a hashed name, but not a file
             Path(folder, "89abcdef.0").symlink_to(Path(folder, "gone.pem"))  # a broken link
+            Path(folder, "89abcdef.1").symlink_to(Path(folder, "89abcdef.1"))  # a link loop
             with Defaults(capath=folder) as defaults:
                 ctx = tls.default_ssl_context()
         self.assertTrue(defaults.fell_back)

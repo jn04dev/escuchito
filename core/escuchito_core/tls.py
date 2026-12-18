@@ -107,7 +107,15 @@ def _cert_folders() -> list[str]:
 def _is_hashed_folder(path: str) -> bool:
     try:
         with os.scandir(path) as entries:
-            return any(_HASHED_NAME.fullmatch(e.name) and e.is_file() for e in entries)
+            return any(_HASHED_NAME.fullmatch(e.name) and _is_file(e) for e in entries)
+    except OSError:
+        return False
+
+
+def _is_file(entry: os.DirEntry) -> bool:
+    """Whether ``entry`` is a regular file (through a link); one it cannot read is not."""
+    try:
+        return entry.is_file()
     except OSError:
         return False
 
