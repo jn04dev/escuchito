@@ -64,13 +64,18 @@ class IdleSupervisorMemorySoakTests(unittest.TestCase):
                     raise AssertionError(f"{mode} soak exited {proc.returncode}:\n{stderr[-4000:]}")
                 cls.results[mode] = json.loads(out.read_text())
         except BaseException:
-            # unittest skips tearDownClass when setUpClass raises: stop and reap whichever
-            # soak is still running, and remove the results folder, here.
-            for _out, proc in procs.values():
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.communicate()
-            cls._tmp.cleanup()
+            # unittest skips tearDownClass when setUpClass raises: stop and reap every soak
+            # (closing its pipes), and remove the results folder, here, whatever fails.
+            try:
+                for _out, proc in procs.values():
+                    try:
+                        if proc.poll() is None:
+                            proc.kill()
+                        proc.communicate()
+                    except Exception:  # noqa: BLE001 - reap the rest regardless
+                        pass
+            finally:
+                cls._tmp.cleanup()
             raise
 
     @classmethod

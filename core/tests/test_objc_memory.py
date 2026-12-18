@@ -59,7 +59,8 @@ def _run_on_a_thread(body, result: dict) -> int:
         except BaseException as exc:  # noqa: BLE001 - re-raised on the test thread
             result["error"] = exc
 
-    thread = threading.Thread(target=guarded)
+    # A daemon, so a hung measurement fails its test without holding the process open.
+    thread = threading.Thread(target=guarded, daemon=True)
     thread.start()
     thread.join(60)
     if thread.is_alive():
@@ -230,8 +231,10 @@ class WiringTests(unittest.TestCase):
             self.assertEqual(len(made), 1)
             self.assertIs(runtime._loop, made[0])
         finally:
-            case.tearDown()
-            case.doCleanups()
+            try:
+                case.tearDown()
+            finally:
+                case.doCleanups()
 
     def test_usb_watcher_drains_a_pool_around_every_poll(self):
         from escuchito_core.capture import usb_ingest

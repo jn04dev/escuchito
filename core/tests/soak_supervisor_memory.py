@@ -179,7 +179,7 @@ def _slope(samples, x: str, y: str) -> float:
 
 
 def run(mode: str, ticks: int, ads_per_scan: int, interval_s: float, warmup: int,
-        samples: int, scan_gap_s: float) -> dict:
+        samples: int, scan_gap_s: float = 0.05) -> dict:
     from unittest import mock
 
     from escuchito_core import cli, objc_memory, runtime, supervisor
@@ -226,8 +226,9 @@ def run(mode: str, ticks: int, ads_per_scan: int, interval_s: float, warmup: int
                                     scan_timeout=1.0)
 
             # As build_device_side builds it, with standby's out-of-range retry shortened
-            # from up to 60 s to ``scan_gap_s`` so the soak hears hundreds of thousands of
-            # advertisements, not dozens. Not shorter: bleak builds a CoreBluetooth manager
+            # from up to 60 s to ``scan_gap_s`` so the soak hears tens of thousands of
+            # advertisements (hundreds of thousands on a long run), not dozens. It
+            # measures per-advertisement cost; per-scan cost gets fewer scans to show in. Not shorter: bleak builds a CoreBluetooth manager
             # per scan, and CoreBluetooth tears each one down asynchronously; scans back
             # to back outran that teardown and its backlog grew by about 1.6 KB a scan,
             # which a 50 ms gap (still about 1,000 times production's rate) removes.
