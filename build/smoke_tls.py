@@ -47,17 +47,16 @@ PROFILE = """(version 1)
 """
 
 
-def openssl_dir(core: Path) -> str:
-    """The ``OPENSSLDIR`` compiled into the core's bundled ``libcrypto``."""
+def openssl_dir(core: Path) -> str | None:
+    """The ``OPENSSLDIR`` compiled into the core's bundled ``libcrypto``, or ``None``."""
     for lib in sorted((core.parent / "_internal").glob("libcrypto*.dylib")):
         found = re.search(rb'OPENSSLDIR: "([^"]+)"', lib.read_bytes())
         if found:
             return found.group(1).decode()
-    raise SystemExit(f"smoke_tls: no bundled libcrypto with an OPENSSLDIR beside {core}")
+    return None
 
 
-def sandbox(core: Path, folder: Path) -> list[str]:
-    ssldir = openssl_dir(core)
+def sandbox(ssldir: str, folder: Path) -> list[str]:
     profile = folder / "hide-openssl-defaults.sb"
     profile.write_text(PROFILE, encoding="ascii")
     return ["sandbox-exec", "-D", f"OPENSSLDIR={ssldir}",
@@ -127,7 +126,7 @@ def run(core: Core) -> list[dict]:
     core.call("models.cancel", {"id": SPEECH})
     got = (push.get("progress") or {}).get("done", 0)
     results.append({"check": f"download {SPEECH} (huggingface.co, first {SPEECH_BYTES} bytes, then cancelled)",
-                    "ok": push.get("state") == "running" and got >= SPEECH_BYTES, "bytes": got,
+                    "ok": push.get("state") in ("running", "done") and got >= SPEECH_BYTES, "bytes": got,
                     "state": push.get("state"), "error": push.get("error")})
     return results
 
@@ -142,9 +141,13 @@ def main() -> int:
     if not ns.core.is_file():
         print(f"smoke_tls: not a file: {ns.core}", file=sys.stderr)
         return 2
+    ssldir = openssl_dir(ns.core) if ns.hide_openssl_defaults else None
+    if ns.hide_openssl_defaults and not ssldir:
+        print(f"smoke_tls: no bundled libcrypto with an OPENSSLDIR beside {ns.core}", file=sys.stderr)
+        return 2
     sys.path.insert(0, str(REPO / "core"))
     folder = Path(tempfile.mkdtemp(prefix="escuchito-smoke-tls-"))
-    argv = (sandbox(ns.core, folder) if ns.hide_openssl_defaults else []) + [str(ns.core)]
+    argv = (sandbox(ssldir, folder) if ssldir else []) + [str(ns.core)]
     core = Core(argv, folder)
     try:
         results = run(core)

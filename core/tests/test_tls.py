@@ -159,9 +159,11 @@ class FallbackTests(unittest.TestCase):
                 assert_strict(self, tls.default_ssl_context())
         self.assertFalse(defaults.fell_back)
 
-    def test_a_compiled_in_folder_without_hashed_names_does_not_count(self):
+    def test_a_compiled_in_folder_without_hashed_files_does_not_count(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "README").write_text("not a certificate\n", encoding="ascii")
+            Path(folder, "0123abcd.0").mkdir()  # a hashed name, but not a file
+            Path(folder, "89abcdef.0").symlink_to(Path(folder, "gone.pem"))  # a broken link
             with Defaults(capath=folder) as defaults:
                 ctx = tls.default_ssl_context()
         self.assertTrue(defaults.fell_back)
@@ -365,6 +367,13 @@ class FrozenRuntimeHookTests(unittest.TestCase):
     def test_no_macos_roots_sets_nothing(self):
         with mock.patch.object(tls, "MACOS_CA_FILE", f"{ABSENT_PREFIX}/system.pem"):
             self.assertEqual(self.run_hook(), (None, None))
+
+    def test_a_macos_root_file_without_authorities_sets_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp, "cert.pem")
+            empty.write_text("", encoding="ascii")
+            with mock.patch.object(tls, "MACOS_CA_FILE", str(empty)):
+                self.assertEqual(self.run_hook(), (None, None))
 
 
 if __name__ == "__main__":

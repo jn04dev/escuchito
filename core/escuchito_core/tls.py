@@ -46,12 +46,9 @@ def default_ssl_context() -> ssl.SSLContext:
     if _holds_authorities(ctx):
         return _strict(ctx)
     if _system_roots_apply():
-        try:
-            ctx = ssl.create_default_context(cafile=MACOS_CA_FILE)
-        except (OSError, ValueError):
-            ctx = None
-        if ctx is not None and ctx.cert_store_stats()["x509_ca"] > 0:
-            return _strict(ctx)
+        roots = _macos_roots()
+        if roots is not None:
+            return _strict(roots)
     if _explicit_choice():
         raise NoTrustedCertificates(
             "the certificate authorities named by SSL_CERT_FILE or SSL_CERT_DIR could not be "
@@ -70,7 +67,7 @@ def system_ca_file_fallback() -> str | None:
     those that use ``default_ssl_context()``, trusts the system's root certificates."""
     if not _system_roots_apply() or _holds_authorities(ssl.create_default_context()):
         return None
-    return MACOS_CA_FILE
+    return MACOS_CA_FILE if _macos_roots() is not None else None
 
 
 def _explicit_choice() -> bool:
@@ -81,6 +78,15 @@ def _explicit_choice() -> bool:
 
 def _system_roots_apply() -> bool:
     return sys.platform == "darwin" and not _explicit_choice() and os.path.isfile(MACOS_CA_FILE)
+
+
+def _macos_roots() -> ssl.SSLContext | None:
+    """A context trusting ``MACOS_CA_FILE``, or ``None`` when it holds no authority."""
+    try:
+        ctx = ssl.create_default_context(cafile=MACOS_CA_FILE)
+    except (OSError, ValueError):
+        return None
+    return ctx if ctx.cert_store_stats()["x509_ca"] > 0 else None
 
 
 def _holds_authorities(ctx: ssl.SSLContext) -> bool:
@@ -101,7 +107,7 @@ def _cert_folders() -> list[str]:
 def _is_hashed_folder(path: str) -> bool:
     try:
         with os.scandir(path) as entries:
-            return any(_HASHED_NAME.fullmatch(e.name) for e in entries)
+            return any(_HASHED_NAME.fullmatch(e.name) and e.is_file() for e in entries)
     except OSError:
         return False
 
