@@ -4,8 +4,9 @@ The frozen core carries its own OpenSSL, built with its default certificate file
 at the build Mac's paths (a package manager's prefix). A Mac without that package manager has
 neither, so OpenSSL would trust no authority and refuse every HTTPS connection with
 ``CERTIFICATE_VERIFY_FAILED``. No CA bundle ships in the app (``certifi`` is excluded), so
-when OpenSSL's defaults find nothing, the core uses the root certificates every macOS
-install carries at ``/etc/ssl/cert.pem``.
+when OpenSSL's defaults find nothing and the user named no trust store (``SSL_CERT_FILE``,
+``SSL_CERT_DIR``), the core uses the root certificates every macOS install carries at
+``/etc/ssl/cert.pem``.
 
 Verification is never weakened: every context this module returns checks the certificate
 chain and the host name, and when no trusted authority can be found it raises
@@ -36,48 +37,68 @@ class NoTrustedCertificates(ssl.SSLError):
 def default_ssl_context() -> ssl.SSLContext:
     """A client context that verifies the server's certificate and host name.
 
-    It trusts OpenSSL's defaults, ``SSL_CERT_FILE`` or ``SSL_CERT_DIR`` when set, when
-    they hold at least one authority; on macOS it falls back to the system's root
-    certificates. Raises ``NoTrustedCertificates`` when neither holds any."""
+    It trusts OpenSSL's defaults when they hold at least one authority. When they hold none
+    and nothing names another (``SSL_CERT_FILE`` and ``SSL_CERT_DIR`` unset), on macOS it
+    trusts the system's root certificates instead. Raises ``NoTrustedCertificates`` when
+    neither holds any, and when a trust store named by those variables holds none: an
+    explicit choice is never widened."""
     ctx = ssl.create_default_context()
-    if _holds_authorities(ctx, ssl.get_default_verify_paths()):
+    if _holds_authorities(ctx):
         return _strict(ctx)
-    if sys.platform == "darwin" and os.path.isfile(MACOS_CA_FILE):
+    if _system_roots_apply():
         try:
             ctx = ssl.create_default_context(cafile=MACOS_CA_FILE)
         except (OSError, ValueError):
             ctx = None
         if ctx is not None and ctx.cert_store_stats()["x509_ca"] > 0:
             return _strict(ctx)
+    if _explicit_choice():
+        raise NoTrustedCertificates(
+            "the certificate authorities named by SSL_CERT_FILE or SSL_CERT_DIR could not be "
+            "loaded, so the secure connection was not made")
     raise NoTrustedCertificates(
         "no trusted certificate authorities were found on this Mac, so the secure "
         "connection was not made")
 
 
 def system_ca_file_fallback() -> str | None:
-    """``MACOS_CA_FILE`` when OpenSSL's own defaults would find no authority and nothing
-    names one (``SSL_CERT_FILE`` and ``SSL_CERT_DIR`` unset); otherwise ``None``.
+    """``MACOS_CA_FILE`` when OpenSSL's own defaults hold no authority and nothing names
+    another (``SSL_CERT_FILE`` and ``SSL_CERT_DIR`` unset); otherwise ``None``. The same
+    test ``default_ssl_context()`` makes.
 
     The frozen core's start sets ``SSL_CERT_FILE`` to it, so any HTTPS caller, not only
     those that use ``default_ssl_context()``, trusts the system's root certificates."""
-    if sys.platform != "darwin" or "SSL_CERT_FILE" in os.environ or "SSL_CERT_DIR" in os.environ:
+    if not _system_roots_apply() or _holds_authorities(ssl.create_default_context()):
         return None
+    return MACOS_CA_FILE
+
+
+def _explicit_choice() -> bool:
+    """Whether the environment names the trust store (OpenSSL then reads it instead of its
+    defaults, even when it is empty or missing)."""
+    return "SSL_CERT_FILE" in os.environ or "SSL_CERT_DIR" in os.environ
+
+
+def _system_roots_apply() -> bool:
+    return sys.platform == "darwin" and not _explicit_choice() and os.path.isfile(MACOS_CA_FILE)
+
+
+def _holds_authorities(ctx: ssl.SSLContext) -> bool:
+    """Whether ``ctx`` trusts at least one authority: loaded from a file, or held in one of
+    the certificate folders OpenSSL searches (it reads those only during a handshake, so
+    they are not counted in ``cert_store_stats``)."""
+    return ctx.cert_store_stats()["x509_ca"] > 0 or any(map(_is_hashed_folder, _cert_folders()))
+
+
+def _cert_folders() -> list[str]:
+    """The folders OpenSSL searches: ``SSL_CERT_DIR`` when set (a list, separated like
+    ``PATH``), else its compiled-in folder."""
     paths = ssl.get_default_verify_paths()
-    if os.path.isfile(paths.openssl_cafile) or _is_hashed_folder(paths.openssl_capath):
-        return None
-    return MACOS_CA_FILE if os.path.isfile(MACOS_CA_FILE) else None
+    value = os.environ.get(paths.openssl_capath_env, paths.openssl_capath)
+    return [folder for folder in (value or "").split(os.pathsep) if folder]
 
 
-def _holds_authorities(ctx: ssl.SSLContext, paths) -> bool:
-    """Whether ``ctx`` trusts at least one authority: loaded from a file, or held in a
-    certificate folder (OpenSSL reads those only during a handshake, so they are not
-    counted in ``cert_store_stats``)."""
-    return ctx.cert_store_stats()["x509_ca"] > 0 or _is_hashed_folder(paths.capath)
-
-
-def _is_hashed_folder(path: str | None) -> bool:
-    if not path:
-        return False
+def _is_hashed_folder(path: str) -> bool:
     try:
         with os.scandir(path) as entries:
             return any(_HASHED_NAME.fullmatch(e.name) for e in entries)

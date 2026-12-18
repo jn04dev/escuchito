@@ -3,11 +3,11 @@ package manager (where the bundled OpenSSL's default certificate paths do not ex
 
 The frozen core's OpenSSL looks for its authorities at a package manager's prefix; on a Mac
 without one it trusted none, and every model download and update check failed with
-``CERTIFICATE_VERIFY_FAILED``. These tests take those default paths away, by pointing
-``SSL_CERT_FILE`` and ``SSL_CERT_DIR`` at nothing (which OpenSSL reads instead of its
-defaults) or by standing in for the paths OpenSSL reports, and check that the core falls
-back to the macOS root certificates, honours an explicit choice, and never connects
-unverified.
+``CERTIFICATE_VERIFY_FAILED``. These tests stand in for OpenSSL's defaults (the paths it
+reports, and what a context loads from them) to take them away, and check that the core
+falls back to the macOS root certificates, honours a trust store the user names in
+``SSL_CERT_FILE`` or ``SSL_CERT_DIR`` without ever widening it, and never connects
+unverified. ``build/smoke_tls.py`` checks a frozen build end to end.
 """
 import io
 import os
@@ -75,11 +75,49 @@ class Env:
         self.patch.stop()
 
 
-def no_defaults():
-    """OpenSSL's default authorities taken away, as on a Mac without the package manager:
-    both environment overrides point at paths that do not exist, which OpenSSL reads instead
-    of its compiled-in defaults."""
-    return Env(SSL_CERT_FILE=f"{ABSENT_PREFIX}/cert.pem", SSL_CERT_DIR=f"{ABSENT_PREFIX}/certs")
+class Defaults:
+    """OpenSSL's compiled-in defaults stood in for (``SSL_CERT_FILE`` and ``SSL_CERT_DIR``
+    unset): ``ssl.get_default_verify_paths()`` reports ``cafile`` and ``capath``, and a
+    context made with no arguments loads ``cafile`` alone. Both ``None``: a Mac without the
+    package manager, whose OpenSSL finds nothing."""
+
+    def __init__(self, cafile: str | None = None, capath: str | None = None):
+        self.cafile, self.capath = cafile, capath
+        self.made = []
+
+    def create(self, *args, **kwargs):
+        self.made.append(kwargs)
+        if args or kwargs:
+            return REAL_CREATE(*args, **kwargs)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # strict, and trusting nothing yet
+        if self.cafile:
+            try:  # OpenSSL loads its defaults the same way: a file it cannot use adds nothing
+                ctx.load_verify_locations(cafile=self.cafile)
+            except ssl.SSLError:
+                pass
+        return ctx
+
+    def __enter__(self):
+        self.patches = [Env(),
+                        mock.patch.object(tls.ssl, "get_default_verify_paths",
+                                          return_value=verify_paths(self.cafile, self.capath)),
+                        mock.patch.object(tls.ssl, "create_default_context", side_effect=self.create)]
+        for patch in self.patches:
+            patch.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        for patch in reversed(self.patches):
+            patch.__exit__(*exc)
+
+    @property
+    def fell_back(self) -> bool:
+        return {"cafile": tls.MACOS_CA_FILE} in self.made
+
+
+REAL_CREATE = ssl.create_default_context
+ABSENT_FILE = f"{ABSENT_PREFIX}/cert.pem"
+ABSENT_DIR = f"{ABSENT_PREFIX}/certs"
 
 
 def assert_strict(case: unittest.TestCase, ctx: ssl.SSLContext) -> None:
@@ -96,47 +134,56 @@ def https_context_of(opener: urllib.request.OpenerDirector) -> ssl.SSLContext:
 @unittest.skipUnless(MAC, "the macOS root certificates are needed")
 class FallbackTests(unittest.TestCase):
     def test_without_openssls_defaults_the_macos_roots_are_trusted_strictly(self):
-        with no_defaults(), mock.patch.object(tls.ssl, "create_default_context",
-                                               wraps=ssl.create_default_context) as made:
+        """The frozen core's case: nothing set, OpenSSL's compiled-in paths absent."""
+        with Defaults() as defaults:
             self.assertIsNone(ssl.get_default_verify_paths().cafile)
-            self.assertEqual(ssl.create_default_context().cert_store_stats()["x509_ca"], 0,
-                             "the simulation left OpenSSL some authorities")
-            made.reset_mock()
             ctx = tls.default_ssl_context()
-        self.assertIn(mock.call(cafile=tls.MACOS_CA_FILE), made.call_args_list)
-        self.assertGreater(ctx.cert_store_stats()["x509_ca"], 0)
-        assert_strict(self, ctx)
-
-    def test_reported_default_paths_that_do_not_exist_fall_back_too(self):
-        """The frozen core's case exactly: nothing set, OpenSSL's compiled-in paths absent."""
-        real = ssl.create_default_context
-
-        def openssl_finds_nothing(*args, **kwargs):
-            if not args and not kwargs:  # the defaults: the absent package-manager paths
-                return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            return real(*args, **kwargs)
-
-        with Env(), mock.patch.object(tls.ssl, "get_default_verify_paths",
-                                      return_value=verify_paths(None, None)), \
-                mock.patch.object(tls.ssl, "create_default_context", side_effect=openssl_finds_nothing):
-            ctx = tls.default_ssl_context()
+        self.assertTrue(defaults.fell_back)
         self.assertGreater(ctx.cert_store_stats()["x509_ca"], 0)
         assert_strict(self, ctx)
 
     def test_openssls_own_defaults_are_used_when_they_hold_authorities(self):
-        with Env(SSL_CERT_FILE=tls.MACOS_CA_FILE), \
-                mock.patch.object(tls.ssl, "create_default_context",
-                                  wraps=ssl.create_default_context) as made:
-            ctx = tls.default_ssl_context()
-        self.assertEqual(made.call_args_list, [mock.call()])
-        self.assertGreater(ctx.cert_store_stats()["x509_ca"], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            own = Path(tmp, "cert.pem")
+            own.write_text(first_authority_pem(), encoding="ascii")
+            with Defaults(cafile=str(own)) as defaults:
+                ctx = tls.default_ssl_context()
+        self.assertFalse(defaults.fell_back)
+        self.assertEqual(ctx.cert_store_stats()["x509_ca"], 1)
         assert_strict(self, ctx)
+
+    def test_a_hashed_compiled_in_folder_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "0123abcd.0").write_text(first_authority_pem(), encoding="ascii")
+            with Defaults(capath=folder) as defaults:
+                assert_strict(self, tls.default_ssl_context())
+        self.assertFalse(defaults.fell_back)
+
+    def test_a_compiled_in_folder_without_hashed_names_does_not_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "README").write_text("not a certificate\n", encoding="ascii")
+            with Defaults(capath=folder) as defaults:
+                ctx = tls.default_ssl_context()
+        self.assertTrue(defaults.fell_back)
+        self.assertGreater(ctx.cert_store_stats()["x509_ca"], 0)
+
+    def test_the_real_defaults_on_this_mac(self):
+        """No stand-in: whatever this Mac's OpenSSL finds, the result trusts something."""
+        with Env():
+            ctx = tls.default_ssl_context()
+        assert_strict(self, ctx)
+
+
+@unittest.skipUnless(MAC, "the macOS root certificates are needed")
+class ExplicitChoiceTests(unittest.TestCase):
+    """``SSL_CERT_FILE`` and ``SSL_CERT_DIR`` name the trust store; OpenSSL reads them
+    instead of its defaults, and the core never widens them to the macOS roots."""
 
     def test_an_explicit_ssl_cert_file_is_honoured(self):
         with tempfile.TemporaryDirectory() as tmp:
             chosen = Path(tmp, "one.pem")
             chosen.write_text(first_authority_pem(), encoding="ascii")
-            with Env(SSL_CERT_FILE=str(chosen)):
+            with Env(SSL_CERT_FILE=str(chosen), SSL_CERT_DIR=ABSENT_DIR):
                 ctx = tls.default_ssl_context()
                 self.assertIsNone(tls.system_ca_file_fallback())
         # Only the chosen authority: neither the compiled-in file nor the macOS set.
@@ -146,22 +193,42 @@ class FallbackTests(unittest.TestCase):
     def test_an_explicit_hashed_ssl_cert_dir_is_honoured(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "0123abcd.0").write_text(first_authority_pem(), encoding="ascii")
-            with Env(SSL_CERT_FILE=f"{ABSENT_PREFIX}/cert.pem", SSL_CERT_DIR=folder), \
-                    mock.patch.object(tls.ssl, "create_default_context",
-                                      wraps=ssl.create_default_context) as made:
-                ctx = tls.default_ssl_context()
+            with Env(SSL_CERT_FILE=ABSENT_FILE, SSL_CERT_DIR=folder), \
+                    mock.patch.object(tls.ssl, "create_default_context", wraps=REAL_CREATE) as made:
+                assert_strict(self, tls.default_ssl_context())
         self.assertEqual(made.call_args_list, [mock.call()])  # no fallback
-        assert_strict(self, ctx)
 
-    def test_a_certificate_folder_without_hashed_names_does_not_count(self):
-        with tempfile.TemporaryDirectory() as folder:
-            Path(folder, "README").write_text("not a certificate\n", encoding="ascii")
-            with Env(SSL_CERT_FILE=f"{ABSENT_PREFIX}/cert.pem", SSL_CERT_DIR=folder), \
-                    mock.patch.object(tls.ssl, "create_default_context",
-                                      wraps=ssl.create_default_context) as made:
-                ctx = tls.default_ssl_context()
-        self.assertIn(mock.call(cafile=tls.MACOS_CA_FILE), made.call_args_list)
-        self.assertGreater(ctx.cert_store_stats()["x509_ca"], 0)
+    def test_a_list_of_folders_in_ssl_cert_dir_is_honoured(self):
+        with tempfile.TemporaryDirectory() as empty, tempfile.TemporaryDirectory() as hashed:
+            Path(hashed, "0123abcd.0").write_text(first_authority_pem(), encoding="ascii")
+            with Env(SSL_CERT_FILE=ABSENT_FILE, SSL_CERT_DIR=os.pathsep.join([empty, hashed])), \
+                    mock.patch.object(tls.ssl, "create_default_context", wraps=REAL_CREATE) as made:
+                self.assertIsNone(ssl.get_default_verify_paths().capath)  # what the stdlib misses
+                assert_strict(self, tls.default_ssl_context())
+        self.assertEqual(made.call_args_list, [mock.call()])
+
+    def test_an_explicit_choice_that_holds_nothing_is_refused_not_widened(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty, unhashed = Path(tmp, "empty.pem"), Path(tmp, "folder")
+            empty.write_text("", encoding="ascii")
+            unhashed.mkdir()
+            Path(unhashed, "README").write_text("x", encoding="ascii")
+            cases = {"missing file": {"SSL_CERT_FILE": ABSENT_FILE},
+                     "empty file": {"SSL_CERT_FILE": str(empty)},
+                     "/dev/null": {"SSL_CERT_FILE": os.devnull},
+                     "missing folder": {"SSL_CERT_FILE": ABSENT_FILE, "SSL_CERT_DIR": ABSENT_DIR},
+                     "unhashed folder": {"SSL_CERT_FILE": ABSENT_FILE, "SSL_CERT_DIR": str(unhashed)},
+                     "empty variable": {"SSL_CERT_FILE": "", "SSL_CERT_DIR": ""}}
+            for name, env in cases.items():
+                with self.subTest(name), Env(**env), \
+                        mock.patch.object(tls.ssl, "get_default_verify_paths",
+                                          return_value=verify_paths(None, None)), \
+                        mock.patch.object(tls.ssl, "create_default_context", wraps=REAL_CREATE) as made:
+                    with self.assertRaises(tls.NoTrustedCertificates) as raised:
+                        tls.default_ssl_context()
+                    self.assertIn("SSL_CERT_FILE or SSL_CERT_DIR", str(raised.exception))
+                    self.assertNotIn(mock.call(cafile=tls.MACOS_CA_FILE), made.call_args_list)
+                    self.assertIsNone(tls.system_ca_file_fallback())
 
 
 class FailClosedTests(unittest.TestCase):
@@ -173,23 +240,23 @@ class FailClosedTests(unittest.TestCase):
         self.assertIn("no trusted certificate authorities", str(raised.exception))
 
     def test_no_defaults_and_no_macos_roots(self):
-        with no_defaults(), mock.patch.object(tls, "MACOS_CA_FILE", f"{ABSENT_PREFIX}/system.pem"):
+        with Defaults(), mock.patch.object(tls, "MACOS_CA_FILE", f"{ABSENT_PREFIX}/system.pem"):
             self.assert_refused()
 
     def test_a_macos_root_file_without_authorities(self):
         with tempfile.TemporaryDirectory() as tmp:
-            empty = Path(tmp, "cert.pem")
-            empty.write_text("", encoding="ascii")
-            with no_defaults(), mock.patch.object(tls, "MACOS_CA_FILE", str(empty)):
-                self.assert_refused()
-            empty.write_text("-----BEGIN CERTIFICATE-----\nbroken\n-----END CERTIFICATE-----\n",
-                             encoding="ascii")
-            with no_defaults(), mock.patch.object(tls, "MACOS_CA_FILE", str(empty)):
-                self.assert_refused()
+            bad = Path(tmp, "cert.pem")
+            for text in ("", "-----BEGIN CERTIFICATE-----\nbroken\n-----END CERTIFICATE-----\n"):
+                with self.subTest(text=text[:10]):
+                    bad.write_text(text, encoding="ascii")
+                    with Defaults(), mock.patch.object(tls, "MACOS_CA_FILE", str(bad)), \
+                            mock.patch.object(tls.sys, "platform", "darwin"):
+                        self.assert_refused()
 
     def test_the_macos_fallback_is_for_macos_only(self):
-        with no_defaults(), mock.patch.object(tls.sys, "platform", "linux"):
+        with Defaults(), mock.patch.object(tls.sys, "platform", "linux"):
             self.assert_refused()
+            self.assertIsNone(tls.system_ca_file_fallback())
 
     def test_a_context_that_would_not_verify_is_refused(self):
         loose = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -202,7 +269,7 @@ class FailClosedTests(unittest.TestCase):
 
     def test_a_download_fails_at_once_with_a_clear_message(self):
         job = SimpleNamespace(cancelled=threading.Event(), progress=lambda **_: None)
-        with no_defaults(), mock.patch.object(tls, "MACOS_CA_FILE", f"{ABSENT_PREFIX}/system.pem"), \
+        with Defaults(), mock.patch.object(tls, "MACOS_CA_FILE", f"{ABSENT_PREFIX}/system.pem"), \
                 mock.patch.object(job.cancelled, "wait", side_effect=AssertionError("retried")):
             with self.assertRaises(ModelError) as raised:
                 downloader.fetch(job, ITEM, io.BytesIO())
@@ -210,7 +277,7 @@ class FailClosedTests(unittest.TestCase):
         self.assertIsInstance(raised.exception.__cause__, tls.NoTrustedCertificates)
 
     def test_an_update_check_refuses_with_an_update_error(self):
-        with no_defaults(), mock.patch.object(tls, "MACOS_CA_FILE", f"{ABSENT_PREFIX}/system.pem"):
+        with Defaults(), mock.patch.object(tls, "MACOS_CA_FILE", f"{ABSENT_PREFIX}/system.pem"):
             with self.assertRaises(UpdateError) as raised:
                 manifest.build_opener()
         self.assertIsInstance(raised.exception.__cause__, tls.NoTrustedCertificates)
@@ -243,8 +310,10 @@ class OpenerTests(unittest.TestCase):
     def test_no_other_https_caller_in_the_core(self):
         """A new HTTPS caller must use ``tls.default_ssl_context()`` too: list it here."""
         core = ROOT / "core" / "escuchito_core"
-        pattern = re.compile(r"\b(build_opener|urlopen|HTTPSConnection|create_default_context|"
-                             r"SSLContext|HTTPSHandler)\(")
+        pattern = re.compile(
+            r"\b(build_opener|urlopen|urlretrieve|OpenerDirector|HTTPSConnection|HTTPSHandler|"
+            r"create_default_context|_create_default_https_context|SSLContext|wrap_socket)\("
+            r"|^\s*(import|from)\s+(requests|httpx|urllib3|aiohttp|certifi)\b", re.M)
         callers = sorted(str(p.relative_to(core)) for p in core.rglob("*.py")
                          if pattern.search(p.read_text(encoding="utf-8")))
         self.assertEqual(callers, ["models/downloader.py", "tls.py", "updater/installer.py",
@@ -259,36 +328,43 @@ class FrozenRuntimeHookTests(unittest.TestCase):
     """``build/frozen_runtime.py`` points the bundled OpenSSL at the macOS roots before the
     core starts, when its own default paths are absent and the user chose nothing."""
 
-    def run_hook(self, paths, *, platform="darwin", **env):
-        with Env(**env), mock.patch.object(tls.ssl, "get_default_verify_paths", return_value=paths), \
-                mock.patch.object(tls.sys, "platform", platform):
+    def run_hook(self, defaults=None, *, platform="darwin", **env):
+        defaults = defaults or Defaults()
+        with defaults, Env(**env), mock.patch.object(tls.sys, "platform", platform):
             runpy.run_path(str(HOOK), run_name="frozen_runtime")
             self.assertEqual(os.environ["DO_NOT_TRACK"], "1")
             return os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR")
 
     def test_absent_default_paths_point_openssl_at_the_macos_roots(self):
-        self.assertEqual(self.run_hook(verify_paths(None, None)), (tls.MACOS_CA_FILE, None))
+        self.assertEqual(self.run_hook(), (tls.MACOS_CA_FILE, None))
 
     def test_present_default_paths_are_left_alone(self):
-        with tempfile.NamedTemporaryFile(suffix=".pem") as present:
-            self.assertEqual(self.run_hook(verify_paths(present.name, None)), (None, None))
+        with tempfile.TemporaryDirectory() as tmp:
+            own = Path(tmp, "cert.pem")
+            own.write_text(first_authority_pem(), encoding="ascii")
+            self.assertEqual(self.run_hook(Defaults(cafile=str(own))), (None, None))
+
+    def test_a_present_but_empty_default_file_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            own = Path(tmp, "cert.pem")
+            own.write_text("", encoding="ascii")
+            self.assertEqual(self.run_hook(Defaults(cafile=str(own))), (tls.MACOS_CA_FILE, None))
 
     def test_a_hashed_default_folder_is_left_alone(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "0123abcd.0").write_text("x", encoding="ascii")
-            self.assertEqual(self.run_hook(verify_paths(None, folder)), (None, None))
+            self.assertEqual(self.run_hook(Defaults(capath=folder)), (None, None))
 
     def test_the_users_choice_is_kept(self):
-        absent = verify_paths(None, None)
-        self.assertEqual(self.run_hook(absent, SSL_CERT_FILE="/chosen.pem"), ("/chosen.pem", None))
-        self.assertEqual(self.run_hook(absent, SSL_CERT_DIR="/chosen"), (None, "/chosen"))
+        self.assertEqual(self.run_hook(SSL_CERT_FILE="/chosen.pem"), ("/chosen.pem", None))
+        self.assertEqual(self.run_hook(SSL_CERT_DIR="/chosen"), (None, "/chosen"))
 
     def test_other_systems_are_left_alone(self):
-        self.assertEqual(self.run_hook(verify_paths(None, None), platform="win32"), (None, None))
+        self.assertEqual(self.run_hook(platform="win32"), (None, None))
 
     def test_no_macos_roots_sets_nothing(self):
         with mock.patch.object(tls, "MACOS_CA_FILE", f"{ABSENT_PREFIX}/system.pem"):
-            self.assertEqual(self.run_hook(verify_paths(None, None)), (None, None))
+            self.assertEqual(self.run_hook(), (None, None))
 
 
 if __name__ == "__main__":
