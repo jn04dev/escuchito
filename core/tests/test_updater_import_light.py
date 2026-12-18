@@ -33,6 +33,13 @@ class UpdaterImportTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip(), "ok")
 
+    def test_the_updaters_https_opener_builds_with_the_standard_library_alone(self):
+        done = run("from escuchito_core.updater.manifest import build_opener\n"
+                   "import escuchito_core.tls\n"
+                   "build_opener()\nprint('ok')")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "ok")
+
     def test_the_package_does_not_load_the_speaker_store(self):
         done = run("import escuchito_core.updater\n"
                    "print('escuchito_core.speakers.store' in sys.modules, 'escuchito_core.speakers.diarize' in sys.modules)")

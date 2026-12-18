@@ -16,13 +16,13 @@ import http.client
 import json
 import os
 import re
-import ssl
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
+from .. import tls
 from .ed25519 import verify_ed25519
 
 # Public release mirror hosting signed Escuchito macOS releases.
@@ -347,8 +347,14 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def build_opener(*, allow_loopback: bool = False) -> urllib.request.OpenerDirector:
-    """Zero-proxy HTTPS opener with strict redirect verification."""
-    ctx = ssl.create_default_context()
+    """Zero-proxy HTTPS opener with strict redirect verification and certificate checks.
+
+    Trusts ``tls.default_ssl_context()``; when no trusted authority is found, refuses with
+    ``UpdateError`` rather than connect unverified."""
+    try:
+        ctx = tls.default_ssl_context()
+    except tls.NoTrustedCertificates as exc:
+        raise UpdateError(f"Could not reach update server: {exc}.") from exc
     return urllib.request.build_opener(
         urllib.request.ProxyHandler({}),
         urllib.request.HTTPSHandler(context=ctx),
