@@ -3,7 +3,7 @@
 On by default (an organisation's Macs update with no action from anyone), a boolean refused
 by name when it is anything else, by ``validate`` and so by ``settings.set`` and by loading a
 file; an older file without it loads with it on. Changing it restarts nothing and is taken
-while capture runs, and the updater reads it at once.
+while capture runs, and wakes the sleeping updater so it reads it at once.
 """
 import json
 import tempfile
@@ -14,7 +14,7 @@ from unittest import mock
 
 from escuchito_core.app_service import AppService
 from escuchito_core.settings import Settings, load_settings, save_settings, settings_path, validate
-from escuchito_core.updater import service as updater_service
+from escuchito_core.updater import auto, service as updater_service
 
 REFUSED = r"^auto_update_when_idle must be a boolean$"
 NOT_BOOLEANS = (0, 1, None, "true", "", [], {}, 1.0)
@@ -84,6 +84,18 @@ class AppTests(Home):
         self.assertIs(load_settings(self.home).auto_update_when_idle, False)
         app._settings_set({"values": {"auto_update_when_idle": True}})
         self.assertIs(status(), True)
+
+    def test_changing_it_wakes_the_sleeping_updater_and_nothing_else_does(self):
+        app = self.app()
+        updater_service.handlers(app.ctx)
+        with mock.patch.object(auto.engine_for(app.ctx), "wake") as wake:
+            app._settings_set({"values": {"auto_update_when_idle": False}})
+            self.assertEqual(wake.call_count, 1)
+            app._settings_set({"values": {"auto_update_when_idle": False}})
+            app._settings_set({"values": {"language": "es"}})
+            self.assertEqual(wake.call_count, 1, "no change to it: no wake")
+            app._settings_set({"values": {"auto_update_when_idle": True}})
+            self.assertEqual(wake.call_count, 2)
 
     def test_settings_set_refuses_a_value_that_is_not_a_boolean(self):
         app = self.app(auto_update_when_idle=False)

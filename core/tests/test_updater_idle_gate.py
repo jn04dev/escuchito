@@ -3,8 +3,9 @@
 Each condition that must hold an automatic install back is set up alone, on a fresh app, and
 must give a reason; the same app with it cleared must read idle. The manual guard's
 conditions come first (every one also holds the automatic path), then the worker-side ones
-only the idle gate adds, which apply while the worker runs. The app's own wiring of both
-guards and of the record path is checked last.
+only the idle gate adds, which apply while the worker runs, then a file import between its
+claim and its recording, which holds both. The app's own wiring of both guards and of the
+record path is checked last.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import tempfile
 import threading
 import unittest
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -228,6 +229,89 @@ class WorkerConditionsTests(GateCase):
                 else:
                     self.app.children["worker"] = worker
                 self.assertIdle()
+
+
+class ImportTests(GateCase):
+    """An import claimed (``ingest_files`` ``queued``) but not yet a recording holds both paths."""
+
+    def claim(self, status: str = "queued", *, age_s: float = 0.0, stamp=None, session_id=None) -> int:
+        if stamp is None:
+            stamp = (datetime.now().astimezone() - timedelta(seconds=age_s)).isoformat()
+        return self.sql(
+            "INSERT INTO ingest_files(sha256,attempt,size_bytes,original_path,original_name,source_kind,"
+            "first_seen_at,session_id,status) VALUES (?,?,?,?,?,?,?,?,?)",
+            (uuid.uuid4().hex, 1, 64, "recorder/talk.wav", "talk.wav", "watch", stamp, session_id, status))
+
+    def test_a_claimed_import_holds_both_paths_until_its_recording_is_transcribed(self):
+        row = self.claim()
+        self.assertHeld("file import", manual_too=True)
+        # The import's own transaction: the recording, its segment queued, the row ``copied``.
+        sid = self.session(status="ended")
+        seg = self.segment(sid, "captured")
+        self.sql("UPDATE ingest_files SET status='copied', session_id=? WHERE id=?", (sid, row))
+        self.assertHeld("queued recordings", manual_too=False)
+        self.sql("UPDATE segments SET status='transcribed' WHERE id=?", (seg,))
+        self.assertIdle()
+
+    def test_an_import_left_copied_after_its_recording_ended_does_not_hold(self):
+        # A row stays ``copied`` until its audio is kept, and for good when transcription failed.
+        for status in ("transcribed", "failed"):
+            with self.subTest(status=status):
+                sid = self.session(status="ended")
+                self.segment(sid, status)
+                self.claim("copied", session_id=sid)
+                self.assertIdle()
+        for status in ("processed", "duplicate", "error"):
+            with self.subTest(status=status):
+                self.claim(status)
+                self.assertIdle()
+
+    def test_a_claim_left_by_a_stopped_import_holds_for_an_hour_at_most(self):
+        hour = guards.IMPORT_CLAIM_MAX_AGE_S
+        for age, held in ((hour - 60, True), (hour + 60, False), (-2 * hour, False)):
+            with self.subTest(age=age):
+                row = self.claim(age_s=age)
+                if held:
+                    self.assertHeld("file import", manual_too=True)
+                else:
+                    self.assertIdle()
+                self.sql("DELETE FROM ingest_files WHERE id=?", (row,))
+        self.claim(stamp="not a time")
+        self.assertIdle()
+
+    def test_a_claim_made_between_the_two_snapshots_is_still_seen(self):
+        real = guards.update_blocked_from_app
+
+        def manual_then_claim(app):
+            reason = real(app)
+            self.claim()
+            return reason
+        with mock.patch.object(guards, "update_blocked_from_app", manual_then_claim):
+            self.assertEqual(idle_blocked_reason(self.app), guards.IMPORT_IN_PROGRESS)
+
+    def test_the_real_import_path_holds_the_update_from_its_claim_to_its_recording(self):
+        from escuchito_core.pipeline.ingest import PriorityWorkQueue, WatchIngest
+        from escuchito_core.pipeline.work_queue import FsFolderSource
+
+        folder = self.app.paths.home.parent / "recorder"
+        folder.mkdir()
+        (folder / "talk.wav").write_bytes(b"RIFF" + bytes(64))
+        app, seen = self.app, []
+
+        class Source(FsFolderSource):
+            def install_temp(self, temp, staged_name):  # after the claim, before the recording
+                seen.append((update_blocked_from_app(app), idle_blocked_reason(app)))
+                return super().install_temp(temp, staged_name)
+
+        self.assertIdle()
+        conn = self.app._conn()
+        try:
+            watcher = WatchIngest(conn, PriorityWorkQueue(), Source(folder, self.app.paths.staging_dir))
+            self.assertIsNotNone(watcher.ingest_path("talk.wav", source_kind="watch"))
+        finally:
+            conn.close()
+        self.assertEqual(seen, [(guards.IMPORT_IN_PROGRESS, guards.IMPORT_IN_PROGRESS)])
+        self.assertHeld("queued recordings", manual_too=False)
 
 
 class WiringTests(GateCase):
