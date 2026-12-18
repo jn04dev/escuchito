@@ -72,8 +72,8 @@ class MethodListTests(AppCase):
         server = FakeServer()
         app = self.make_app()
         app._register(server)
-        self.assertEqual(escuchito_core.__version__, "1.3.1")
-        self.assertEqual(server.handlers["ping"](None), {"version": "1.3.1", "ok": True})
+        self.assertEqual(escuchito_core.__version__, "1.3.2")
+        self.assertEqual(server.handlers["ping"](None), {"version": "1.3.2", "ok": True})
         with mock.patch.object(escuchito_core, "__version__", "9.9.9-test"):
             self.assertEqual(server.handlers["ping"](None)["version"], "9.9.9-test")
             self.assertEqual(app._snapshot()["version"], "9.9.9-test")

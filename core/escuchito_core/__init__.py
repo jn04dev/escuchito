@@ -3,4 +3,4 @@ diarisation, sessions/segments pipeline, publish, ingest, and signed auto-update
 Ships frozen via PyInstaller inside the Tauri app, role-switched by argv
 (app / supervisor / worker / cli)."""
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
