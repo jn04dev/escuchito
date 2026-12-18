@@ -761,8 +761,9 @@ class RunLoopTests(unittest.TestCase):
         with mock.patch.object(auto, "STARTUP_DELAY_S", 0.0):
             auto.run(ctx)  # returns: nothing to step
 
-    def test_wake_without_an_engine_is_harmless(self):
+    def test_wake_without_an_engine_or_a_context_is_harmless(self):
         auto.wake(Ctx(threading.Event()))
+        auto.wake(None)
 
 
 if __name__ == "__main__":

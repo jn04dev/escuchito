@@ -515,7 +515,7 @@ def engine_for(ctx) -> Optional[AutoUpdater]:
 
 def wake(ctx) -> None:
     """Make ``ctx``'s auto-updater step now (the setting changed); a no-op without one."""
-    engine = engine_for(ctx)
+    engine = engine_for(ctx) if ctx is not None else None
     if engine is not None:
         engine.wake()
 

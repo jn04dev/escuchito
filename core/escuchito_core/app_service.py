@@ -428,7 +428,7 @@ class AppService:
         self.paths = new_paths
         self.settings = candidate
         if "auto_update_when_idle" in changed:
-            auto_update.wake(self.ctx)   # it sleeps until woken or a check is due
+            auto_update.wake(getattr(self, "ctx", None))   # it sleeps until woken or a check is due
         if old_settings.consent_accepted and not candidate.consent_accepted:
             self._shutdown_children(final=False)
         restart_keys = {"standby_enabled", "watch_folders", "usb_recorders", "transcripts_dir"}
