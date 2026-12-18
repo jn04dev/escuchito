@@ -233,15 +233,15 @@ class WakeTests(ServiceCase):
             self.assertEqual(app.downloads, 1, "no quiet check of its own: the update is fetched")
             self.assertEqual(app.fetches, 1)
 
-    def test_the_end_of_a_manual_install_wakes_the_engine(self):
+    def test_a_manual_install_wakes_the_engine_when_it_starts_and_ends(self):
         app = self.harness()
         app.h["updater.check"]({"user_initiated": True})
         with mock.patch.object(app.engine, "wake", wraps=app.engine.wake) as wake:
-            app.h["updater.install"](None)
+            app.h["updater.install"](None)  # the job runs inside submit here: its end, then its start
             self.assertEqual(len(app.spawned), 1)
-            self.assertEqual(wake.call_count, 1)
-            FakeTimer.made[-1].fn()  # the watchdog: the app did not quit
             self.assertEqual(wake.call_count, 2)
+            FakeTimer.made[-1].fn()  # the watchdog: the app did not quit
+            self.assertEqual(wake.call_count, 3)
 
 
 class DeferralTests(ServiceCase):

@@ -338,6 +338,7 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
         with lock:
             if state["install_job_id"] == -1:
                 state["install_job_id"] = job_id
+        engine.wake()  # a background download of its own gives way at once
         return {"job_id": job_id, "version": manifest.version}
 
     def _run_install(job, hooks: UpdaterHooks, manifest: UpdateManifest, target_app: Path) -> dict[str, Any]:

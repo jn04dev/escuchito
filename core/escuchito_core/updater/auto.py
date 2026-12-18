@@ -194,14 +194,15 @@ class AutoUpdater:
         until the next step can have something to do, or None when only ``wake`` can."""
         with self._lock:
             self._read_gate = False
-        delay = self._step()
+            watched, self._watching = self._watching, False
+        delay = self._step(watched)
         with self._lock:
             # Whatever ended the step (a long sleep, the setting off, an exception that skips
             # this line), the next read counts as watched only after a read and a short step.
             self._watching = self._read_gate and delay is not None and delay <= STAGED_POLL_S
         return delay
 
-    def _step(self) -> Optional[float]:
+    def _step(self, watched: bool) -> Optional[float]:
         port = self._port
         now = self._clock()
         if not port.enabled():
@@ -216,8 +217,6 @@ class AutoUpdater:
             self._settle_check(view, now)
             watch = now >= self._work_retry_at and (self._staged is not None or (
                 manifest is not None and not self._skipped(manifest)))
-            watched = self._watching
-            self._watching = False  # until this step has read the gate and ends short
         busy = port.idle_blocked_reason() if watch else None
         with self._lock:
             if busy and busy != self._busy_reason:

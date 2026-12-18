@@ -9,6 +9,7 @@ synchronously; nothing touches the network or a real app bundle.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import plistlib
 import shutil
@@ -589,6 +590,16 @@ class LeanCadenceTests(AutoCase):
             self.tick()
         self.clock.advance(auto.QUIET_PERIOD_S * 2)
         self.fake.gate_error = None
+        self.assert_waits_a_whole_quiet_period()
+
+    def test_a_step_that_fails_before_the_gate_read_also_counts_as_unwatched_time(self):
+        self.bring_to_ready()  # its last step read the gate and asked for a short step
+        port = self.engine._port
+        self.engine._port = dataclasses.replace(port, view=mock.Mock(side_effect=RuntimeError("store unreadable")))
+        with self.assertRaises(RuntimeError):
+            self.tick()
+        self.engine._port = port
+        self.clock.advance(auto.QUIET_PERIOD_S * 2)
         self.assert_waits_a_whole_quiet_period()
 
     def test_a_staged_bundle_under_a_backoff_is_not_watched_and_then_waits(self):
