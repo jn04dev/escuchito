@@ -25,8 +25,9 @@ step every ``STAGED_POLL_S``, the only time the idle gate is read.
 1. The setting off, or the app not an installable bundle: cancel our download, drop what was
    staged, and sleep until woken.
 2. An update staged, or on offer and not held back: read the idle gate. Any reason resets the
-   quiet clock (``_last_busy``), and so does the first read after the gate went unread, since
-   work could have come and gone unseen.
+   quiet clock (``_last_busy``), and so does any read that does not follow a read made one
+   short step (``STAGED_POLL_S``) earlier: across a longer sleep, the setting off, or a read
+   that failed, work could have come and gone unseen, so the quiet period starts again.
 3. A job of ours or the user's running, or the app already handing off: wait.
 4. Ask for a throttled check once one is due (daily; after a failure, per the check backoff).
 5. An update available that was not rejected: while the gate is idle, download and verify it
@@ -125,7 +126,8 @@ class AutoUpdater:
         self._staged: Optional[pipeline.Staged] = None
         self._target: Optional[str] = None
         self._handing_off = False
-        self._watching = False  # the last step read the idle gate
+        self._watching = False  # the last step read the idle gate and stepped again within STAGED_POLL_S
+        self._read_gate = False  # this step read it
         self._wake = threading.Event()
         record = state_file.read(port.record_path())
         self._rejected = _valid_entry(record.get("rejected"), "version")
@@ -190,6 +192,16 @@ class AutoUpdater:
     def tick(self) -> Optional[float]:
         """One scheduling step (see the module docstring for the order). Returns the seconds
         until the next step can have something to do, or None when only ``wake`` can."""
+        with self._lock:
+            self._read_gate = False
+        delay = self._step()
+        with self._lock:
+            # Whatever ended the step (a long sleep, the setting off, an exception that skips
+            # this line), the next read counts as watched only after a read and a short step.
+            self._watching = self._read_gate and delay is not None and delay <= STAGED_POLL_S
+        return delay
+
+    def _step(self) -> Optional[float]:
         port = self._port
         now = self._clock()
         if not port.enabled():
@@ -202,15 +214,17 @@ class AutoUpdater:
         manifest: Optional[UpdateManifest] = view["manifest"]
         with self._lock:
             self._settle_check(view, now)
-            watch = self._staged is not None or (
-                manifest is not None and not self._skipped(manifest) and now >= self._work_retry_at)
+            watch = now >= self._work_retry_at and (self._staged is not None or (
+                manifest is not None and not self._skipped(manifest)))
+            watched = self._watching
+            self._watching = False  # until this step has read the gate and ends short
         busy = port.idle_blocked_reason() if watch else None
         with self._lock:
             if busy and busy != self._busy_reason:
                 log.debug("automatic update waiting: %s", busy)
-            if watch and (busy or not self._watching):
+            if watch and (busy or not watched):
                 self._last_busy = now
-            self._watching = watch
+            self._read_gate = watch
             self._busy_reason = busy
             job = list(self._job) if self._job else None
             handing_off = self._handing_off

@@ -65,6 +65,7 @@ class FakePort:
         self.eligible = True
         self.busy: str | None = None
         self.gate_reads = 0
+        self.gate_error: Exception | None = None
         self.feed: UpdateManifest | None = make_manifest()
         self.offline = False
         self.manifest: UpdateManifest | None = None
@@ -126,6 +127,8 @@ class FakePort:
 
     def gate(self) -> str | None:
         self.gate_reads += 1
+        if self.gate_error is not None:
+            raise self.gate_error
         return self.busy
 
     def start_staged_install(self, staged, on_done) -> int:
@@ -546,6 +549,57 @@ class LeanCadenceTests(AutoCase):
         self.clock.advance(1)
         self.tick()
         self.assertEqual(len(self.fake.installs), 1)
+
+    def assert_waits_a_whole_quiet_period(self) -> None:
+        """Staged now; the install still waits QUIET_PERIOD_S of steps that read the gate."""
+        self.tick()
+        self.assertEqual(self.status()["state"], "ready")
+        self.assertEqual(self.fake.installs, [], "no install right after a gap in the gate reads")
+        self.clock.advance(auto.QUIET_PERIOD_S - 1)
+        self.tick()
+        self.assertEqual(self.fake.installs, [])
+        self.clock.advance(1)
+        self.tick()
+        self.assertEqual(len(self.fake.installs), 1)
+
+    def test_turned_off_and_on_again_the_quiet_period_starts_again(self):
+        self.bring_to_ready()
+        self.clock.advance(300)
+        self.fake.enabled = False
+        self.assertIsNone(self.tick())
+        self.clock.advance(auto.QUIET_PERIOD_S * 2)
+        self.fake.enabled = True
+        self.tick()  # downloads again
+        self.assert_waits_a_whole_quiet_period()
+
+    def test_a_staged_bundle_dropped_before_a_long_sleep_leaves_no_watched_time(self):
+        self.bring_to_ready()
+        self.fake.manifest = None  # the release was withdrawn: the bundle is dropped, then a long sleep
+        self.assertEqual(self.tick(), self.DAY)
+        self.assertEqual(self.staging_dirs(), [])
+        self.clock.advance(self.DAY / 2)
+        self.fake.manifest = make_manifest("1.3.1", sha="c" * 64)  # a manual check finds a new one
+        self.tick()
+        self.assert_waits_a_whole_quiet_period()
+
+    def test_a_gate_that_cannot_be_read_counts_as_unwatched_time(self):
+        self.bring_to_ready()
+        self.fake.gate_error = RuntimeError("database is locked")
+        with self.assertRaises(RuntimeError):
+            self.tick()
+        self.clock.advance(auto.QUIET_PERIOD_S * 2)
+        self.fake.gate_error = None
+        self.assert_waits_a_whole_quiet_period()
+
+    def test_a_staged_bundle_under_a_backoff_is_not_watched_and_then_waits(self):
+        self.bring_to_ready()
+        with self.engine._lock:  # a backoff while staged (a swap that did not land, say)
+            self.engine._work_retry_at = self.clock() + auto.BACKOFF_BASE_S
+        reads = self.fake.gate_reads
+        self.assertEqual(self.tick(), auto.BACKOFF_BASE_S)
+        self.assertEqual(self.fake.gate_reads, reads, "no gate read during the backoff")
+        self.clock.advance(auto.BACKOFF_BASE_S)
+        self.assert_waits_a_whole_quiet_period()
 
     def test_the_end_of_its_own_download_or_install_wakes_the_loop(self):
         with mock.patch.object(self.engine, "wake", wraps=self.engine.wake) as wake:
