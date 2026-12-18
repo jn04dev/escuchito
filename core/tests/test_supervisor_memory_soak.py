@@ -71,7 +71,7 @@ class IdleSupervisorMemorySoakTests(unittest.TestCase):
                     try:
                         if proc.poll() is None:
                             proc.kill()
-                        proc.communicate()
+                        proc.communicate(timeout=30)
                     except Exception:  # noqa: BLE001 - reap the rest regardless
                         pass
             finally:
