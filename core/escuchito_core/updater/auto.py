@@ -5,8 +5,8 @@ downloads and verifies an update in the background, and installs it and relaunch
 clean idle window. It adds no trust path. Every step is the manual button's own code, reached
 through the ``Port`` the updater service builds:
 
-* the check is ``updater.check`` with ``user_initiated: false``, so the service's 6 h throttle
-  (``AUTO_CHECK_INTERVAL_S``) and its fail-silent handling apply unchanged;
+* the check is ``updater.check`` with ``user_initiated: false``, so the service's daily
+  throttle (``AUTO_CHECK_INTERVAL_S``) and its fail-silent handling apply unchanged;
 * the download is ``pipeline.download_and_verify``, the same Ed25519-manifest-pinned URL,
   size cap, SHA-256 and ``verify_and_extract`` (codesign, bundle id, certificate) the manual
   install runs;
@@ -15,14 +15,21 @@ through the ``Port`` the updater service builds:
   run as an ``updater.install`` job so the window quits exactly as after a manual install. Its
   final check is the stricter ``guards.idle_blocked_reason``.
 
-THE LOOP (``run``, one app task). Every ``POLL_S`` it calls ``tick``, which does at most one
-step and never waits on the network itself:
+THE LOOP (``run``, one app task). It calls ``tick``, which does at most one step, never waits
+on the network itself, and returns how long nothing can be due; the task then sleeps that
+long, or until ``wake`` (the setting changed, a check, download or install ended, the app is
+stopping). With no update on offer it sleeps until the next daily check, reading neither the
+store nor the bundle in between; only while an update waits to download or install does it
+step every ``STAGED_POLL_S``, the only time the idle gate is read.
 
 1. The setting off, or the app not an installable bundle: cancel our download, drop what was
-   staged, stop.
-2. Read the idle gate. Any reason resets the quiet clock (``_last_busy``).
+   staged, and sleep until woken.
+2. An update staged, or on offer and not held back: read the idle gate. Any reason resets the
+   quiet clock (``_last_busy``), and so does any read that does not follow a read made one
+   short step (``STAGED_POLL_S``) earlier: across a longer sleep, the setting off, or a read
+   that failed, work could have come and gone unseen, so the quiet period starts again.
 3. A job of ours or the user's running, or the app already handing off: wait.
-4. Ask for a throttled check (at most every 6 h; after a failure, per the check backoff).
+4. Ask for a throttled check once one is due (daily; after a failure, per the check backoff).
 5. An update available that was not rejected: while the gate is idle, download and verify it
    in the background (``updater.auto_download``) and keep the staged bundle.
 6. Staged, and the gate idle for ``QUIET_PERIOD_S`` without a break: install it. A swap the
@@ -53,7 +60,8 @@ from .manifest import UpdateError, UpdateManifest
 
 log = logging.getLogger(__name__)
 
-POLL_S = 30.0
+STAGED_POLL_S = 60.0  # the step interval while an update waits to download or install
+MIN_WAIT_S = 1.0  # the shortest sleep, so a deadline already past never spins the loop
 STARTUP_DELAY_S = 60.0
 QUIET_PERIOD_S = 10 * 60.0
 BACKOFF_BASE_S = 30 * 60.0
@@ -118,6 +126,9 @@ class AutoUpdater:
         self._staged: Optional[pipeline.Staged] = None
         self._target: Optional[str] = None
         self._handing_off = False
+        self._watching = False  # the last step read the idle gate and stepped again within STAGED_POLL_S
+        self._read_gate = False  # this step read it
+        self._wake = threading.Event()
         record = state_file.read(port.record_path())
         self._rejected = _valid_entry(record.get("rejected"), "version")
         self._unfinished = _valid_entry(record.get("unfinished"), "version", "count")
@@ -169,56 +180,85 @@ class AutoUpdater:
 
     # -- the loop ---------------------------------------------------------------------------
 
-    def tick(self) -> None:
-        """One scheduling step; see the module docstring for the order."""
+    def wake(self) -> None:
+        """Make the task step now rather than at the end of its sleep (any thread)."""
+        self._wake.set()
+
+    def wait(self, timeout: Optional[float]) -> None:
+        """The task's sleep: ``timeout`` seconds (None: until woken), or less if woken."""
+        self._wake.wait(timeout)
+        self._wake.clear()  # before the next step, so a wake during it is not lost
+
+    def tick(self) -> Optional[float]:
+        """One scheduling step (see the module docstring for the order). Returns the seconds
+        until the next step can have something to do, or None when only ``wake`` can."""
+        with self._lock:
+            self._read_gate = False
+            watched, self._watching = self._watching, False
+        delay = self._step(watched)
+        with self._lock:
+            # Whatever ended the step (a long sleep, the setting off, an exception that skips
+            # this line), the next read counts as watched only after a read and a short step.
+            self._watching = self._read_gate and delay is not None and delay <= STAGED_POLL_S
+        return delay
+
+    def _step(self, watched: bool) -> Optional[float]:
         port = self._port
         now = self._clock()
         if not port.enabled():
             self._stand_down("off")
-            return
+            return None
         if not port.eligible():
             self._stand_down("unavailable")
-            return
-        busy = port.idle_blocked_reason()
+            return None
         view = port.view()
+        manifest: Optional[UpdateManifest] = view["manifest"]
         with self._lock:
-            if busy:
-                if busy != self._busy_reason:
-                    log.debug("automatic update waiting: %s", busy)
-                self._last_busy = now
-            self._busy_reason = busy
             self._settle_check(view, now)
+            watch = now >= self._work_retry_at and (self._staged is not None or (
+                manifest is not None and not self._skipped(manifest)))
+        busy = port.idle_blocked_reason() if watch else None
+        with self._lock:
+            if busy and busy != self._busy_reason:
+                log.debug("automatic update waiting: %s", busy)
+            if watch and (busy or not watched):
+                self._last_busy = now
+            self._read_gate = watch
+            self._busy_reason = busy
             job = list(self._job) if self._job else None
             handing_off = self._handing_off
         if job is not None:
             if job[0] == "download" and job[1] is not None and view["install_job_id"] is not None:
                 port.jobs.cancel(job[1])  # the user's own install took over
-            return
+            return STAGED_POLL_S
         if handing_off or view["swapping"] or view["install_job_id"] is not None or view["check_job_id"] is not None:
-            return
+            return STAGED_POLL_S
 
-        manifest: Optional[UpdateManifest] = view["manifest"]
         self._drop_stale(manifest, now)
-        if now >= self._check_retry_at and self._request_check(view, now):
-            return
         with self._lock:
+            check_due = self._check_due(view, now)
+        if now >= check_due and self._request_check(view, now):
+            return STAGED_POLL_S
+        with self._lock:
+            check_due = self._check_due(view, now)
             if manifest is None or self._skipped(manifest):
                 self._set_phase("idle", None)
-                return
+                return _until(check_due, now)
             if now < self._work_retry_at:
                 self._set_phase("waiting", manifest.version)
-                return
+                return _until(min(self._work_retry_at, check_due), now)
             staged = self._staged
             if staged is None and busy:
                 self._set_phase("waiting", manifest.version)
-                return
+                return STAGED_POLL_S
             if staged is not None and (busy or now - self._last_busy < QUIET_PERIOD_S):
                 self._set_phase("ready", staged.version)
-                return
+                return STAGED_POLL_S
         if staged is None:
             self._start_download(manifest, now)
         else:
             self._start_install(staged, now)
+        return STAGED_POLL_S
 
     # -- checks -----------------------------------------------------------------------------
 
@@ -236,6 +276,11 @@ class AutoUpdater:
             if self._staged is None:
                 self._set_phase("checking", None)
         return True
+
+    def _check_due(self, view: dict, now: float) -> float:
+        """Under the lock: when the next quiet check may start, on this clock (the service's
+        daily throttle, and after a failure the check backoff)."""
+        return max(now + view["check_due_in"], self._check_retry_at)
 
     def _settle_check(self, view: dict, now: float) -> None:
         """Under the lock: once the check we asked for has ended, count its outcome."""
@@ -318,6 +363,7 @@ class AutoUpdater:
             with self._lock:
                 if self._job is not None and self._job[0] == "download":
                     self._job = None
+            self.wake()
 
     def _reject(self, manifest: UpdateManifest, reason: str) -> None:
         entry = {"version": manifest.version, "sha256": manifest.sha256, "reason": reason,
@@ -357,6 +403,12 @@ class AutoUpdater:
 
     def _install_done(self, outcome: dict) -> None:
         """The staged install's end (job thread), or the watchdog's recovery (``recovered``)."""
+        try:
+            self._settle_install(outcome)
+        finally:
+            self.wake()
+
+    def _settle_install(self, outcome: dict) -> None:
         now = self._clock()
         drop = False
         with self._lock:
@@ -436,6 +488,10 @@ class AutoUpdater:
         self._drop_staged()
 
 
+def _until(deadline: float, now: float) -> float:
+    return max(deadline - now, MIN_WAIT_S)
+
+
 def _valid_entry(value: Any, *keys: str) -> Optional[dict]:
     """``value`` when it is a dict holding ``keys`` (strings, or an int ``count``)."""
     if not isinstance(value, dict):
@@ -456,16 +512,33 @@ def engine_for(ctx) -> Optional[AutoUpdater]:
     return _ENGINES.get(ctx)
 
 
+def wake(ctx) -> None:
+    """Make ``ctx``'s auto-updater step now (the setting changed); a no-op without one."""
+    engine = engine_for(ctx) if ctx is not None else None
+    if engine is not None:
+        engine.wake()
+
+
+def _wake_on_stop(stop: threading.Event, engine: AutoUpdater) -> None:
+    stop.wait()
+    engine.wake()
+
+
 def run(ctx) -> None:
-    """The ``auto-update`` app task: wait out start-up, then ``tick`` every ``POLL_S``."""
+    """The ``auto-update`` app task: wait out start-up, then step whenever the engine says a
+    step is due or something wakes it. ``ctx.stop`` ends it at once, whatever the sleep: a
+    helper thread, blocked on the stop with no timeout, wakes the engine when it is set."""
     if ctx.stop.wait(STARTUP_DELAY_S):
         return
-    while True:
-        engine = engine_for(ctx)
-        if engine is not None:
-            try:
-                engine.tick()
-            except Exception:  # noqa: BLE001 - one bad step must not end the task; next poll retries
-                log.exception("automatic update step failed")
-        if ctx.stop.wait(POLL_S):
-            return
+    engine = engine_for(ctx)
+    if engine is None:
+        return
+    threading.Thread(target=_wake_on_stop, args=(ctx.stop, engine), name="auto-update-stop",
+                     daemon=True).start()
+    while not ctx.stop.is_set():
+        try:
+            delay = engine.tick()
+        except Exception:  # noqa: BLE001 - one bad step must not end the task; the next retries
+            log.exception("automatic update step failed")
+            delay = STAGED_POLL_S
+        engine.wait(delay)

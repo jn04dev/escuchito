@@ -3,16 +3,19 @@
 Covers the trigger (check, then background download and verify, then install only after the
 quiet period), deferral while busy, the backoff of checks and of work (offline, transient
 failures), no retry of a version that failed verification, the persisted record of a swap,
-and the app task loop. Time is a fake clock; jobs run synchronously; nothing touches the
-network or a real app bundle.
+the lean cadence (with nothing on offer: no gate read, a sleep to the daily check) and the
+app task loop (sleeps what a step returns, wakes at once). Time is a fake clock; jobs run
+synchronously; nothing touches the network or a real app bundle.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import plistlib
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -62,6 +65,8 @@ class FakePort:
         self.enabled = True
         self.eligible = True
         self.busy: str | None = None
+        self.gate_reads = 0
+        self.gate_error: Exception | None = None
         self.feed: UpdateManifest | None = make_manifest()
         self.offline = False
         self.manifest: UpdateManifest | None = None
@@ -104,7 +109,7 @@ class FakePort:
         return app
 
     def request_check(self) -> dict:
-        # The service's throttle: a quiet check at most every 6 h after one that succeeded.
+        # The service's throttle: a quiet check at most once a day after one that succeeded.
         if self.last_ok is not None and self.clock() - self.last_ok < AUTO_CHECK_INTERVAL_S:
             return {"started": False, "throttled": True}
         self.checks += 1
@@ -116,9 +121,16 @@ class FakePort:
         return {"started": True, "job_id": self.checks}
 
     def view(self) -> dict:
+        due_in = 0.0 if self.last_ok is None else max(0.0, self.last_ok + AUTO_CHECK_INTERVAL_S - self.clock())
         return {"manifest": self.manifest, "check_job_id": self.check_job_id,
                 "install_job_id": self.install_job_id, "swapping": self.swapping,
-                "check_seq": self.check_seq, "check_ok": self.check_ok}
+                "check_seq": self.check_seq, "check_ok": self.check_ok, "check_due_in": due_in}
+
+    def gate(self) -> str | None:
+        self.gate_reads += 1
+        if self.gate_error is not None:
+            raise self.gate_error
+        return self.busy
 
     def start_staged_install(self, staged, on_done) -> int:
         self.installs.append((staged, on_done))
@@ -140,7 +152,7 @@ class FakePort:
             hooks=lambda: self.hooks, view=self.view, request_check=self.request_check,
             start_staged_install=self.start_staged_install, jobs=self.runner,
             enabled=lambda: self.enabled, eligible=lambda: self.eligible,
-            idle_blocked_reason=lambda: self.busy, record_path=lambda: self.record)
+            idle_blocked_reason=self.gate, record_path=lambda: self.record)
 
 
 class AutoCase(unittest.TestCase):
@@ -166,9 +178,11 @@ class AutoCase(unittest.TestCase):
     def staging_dirs(self) -> list[Path]:
         return sorted(self.staging_root.iterdir())
 
-    def tick(self, times: int = 1) -> None:
+    def tick(self, times: int = 1):
+        delay = None
         for _ in range(times):
-            self.engine.tick()
+            delay = self.engine.tick()
+        return delay
 
     def bring_to_ready(self) -> None:
         """Check, then download and verify: the update is staged and waits for the quiet period."""
@@ -341,7 +355,7 @@ class BackoffTests(AutoCase):
         self.assertIsNone(self.status()["last_error"])
         self.assertIsNone(self.status()["retry_at"])
         self.fake.offline = True
-        self.clock.advance(AUTO_CHECK_INTERVAL_S)  # past the 6 h throttle
+        self.clock.advance(AUTO_CHECK_INTERVAL_S)  # past the daily throttle
         self.tick()  # fails again
         self.tick()  # counted: back to 30 minutes
         checks = self.fake.checks
@@ -456,6 +470,159 @@ class VerificationTests(AutoCase):
         self.assertEqual(len(self.fake.downloads), 2)
 
 
+class LeanCadenceTests(AutoCase):
+    """With nothing on offer the engine reads no idle gate and sleeps to the daily check."""
+
+    DAY = 24 * 3600.0
+
+    def test_the_quiet_check_is_daily(self):
+        self.assertEqual(AUTO_CHECK_INTERVAL_S, self.DAY)
+
+    def test_up_to_date_it_sleeps_until_the_next_daily_check_and_never_reads_the_gate(self):
+        self.fake.feed = None
+        self.assertEqual(self.tick(), auto.STAGED_POLL_S, "a check in flight: a short fallback sleep")
+        self.assertEqual(self.tick(), self.DAY)
+        self.assertEqual(self.status()["state"], "idle")
+        self.clock.advance(self.DAY - 30)
+        self.assertEqual(self.tick(), 30.0, "an early wake sleeps out the rest of the day")
+        self.assertEqual(self.fake.checks, 1)
+        self.clock.advance(30)
+        self.tick()
+        self.assertEqual(self.fake.checks, 2, "the next check, a day after the last")
+        self.assertEqual(self.tick(), self.DAY)
+        self.assertEqual(self.fake.gate_reads, 0, "the store is not read while nothing is on offer")
+
+    def test_off_or_not_installable_it_sleeps_until_woken(self):
+        for attr in ("enabled", "eligible"):
+            with self.subTest(attr=attr):
+                self.setUp()
+                setattr(self.fake, attr, False)
+                self.assertIsNone(self.tick())
+                self.assertEqual((self.fake.checks, self.fake.gate_reads), (0, 0))
+
+    def test_only_an_update_on_offer_reads_the_gate_every_step(self):
+        self.tick()  # check: 1.3.0 is on offer
+        self.assertEqual(self.fake.gate_reads, 0)
+        self.assertEqual(self.tick(), auto.STAGED_POLL_S)  # download and verify
+        self.assertEqual(self.fake.gate_reads, 1)
+        for reads in (2, 3):
+            self.assertEqual(self.tick(), auto.STAGED_POLL_S)
+            self.assertEqual(self.fake.gate_reads, reads)
+        self.assertEqual(self.status()["state"], "ready")
+
+    def test_a_version_it_will_not_install_puts_it_back_to_sleep(self):
+        self.fake.verify_error = UpdateError("Update code signature verification failed: invalid signature")
+        self.tick(2)
+        reads = self.fake.gate_reads
+        self.assertEqual(self.tick(), self.DAY)
+        self.assertEqual(self.fake.gate_reads, reads)
+
+    def test_a_failed_download_sleeps_out_its_backoff_without_reading_the_gate(self):
+        self.fake.download_error = UpdateError("Network error while downloading update: timed out")
+        self.tick(2)
+        reads = self.fake.gate_reads
+        self.assertEqual(self.tick(), auto.BACKOFF_BASE_S)
+        self.clock.advance(auto.BACKOFF_BASE_S - 10)
+        self.assertEqual(self.tick(), 10.0)
+        self.assertEqual(self.fake.gate_reads, reads)
+
+    def test_an_offline_check_sleeps_out_its_backoff(self):
+        self.fake.offline = True
+        self.tick()
+        self.assertEqual(self.tick(), auto.BACKOFF_BASE_S)
+        self.assertEqual(self.fake.gate_reads, 0)
+
+    def test_the_quiet_period_counts_from_the_first_gate_read_not_from_start_up(self):
+        # A day up to date, then a release: what happened while the gate went unread is
+        # unknown, so the install still waits a whole quiet period after the download.
+        self.fake.feed = None
+        self.tick(2)
+        self.clock.advance(self.DAY)
+        self.fake.feed = make_manifest()
+        self.tick()  # check
+        self.tick()  # first gate read, download and verify
+        self.assertEqual(self.status()["state"], "ready")
+        self.tick()
+        self.assertEqual(self.fake.installs, [])
+        self.clock.advance(auto.QUIET_PERIOD_S - 1)
+        self.tick()
+        self.assertEqual(self.fake.installs, [])
+        self.clock.advance(1)
+        self.tick()
+        self.assertEqual(len(self.fake.installs), 1)
+
+    def assert_waits_a_whole_quiet_period(self) -> None:
+        """Staged now; the install still waits QUIET_PERIOD_S of steps that read the gate."""
+        self.tick()
+        self.assertEqual(self.status()["state"], "ready")
+        self.assertEqual(self.fake.installs, [], "no install right after a gap in the gate reads")
+        self.clock.advance(auto.QUIET_PERIOD_S - 1)
+        self.tick()
+        self.assertEqual(self.fake.installs, [])
+        self.clock.advance(1)
+        self.tick()
+        self.assertEqual(len(self.fake.installs), 1)
+
+    def test_turned_off_and_on_again_the_quiet_period_starts_again(self):
+        self.bring_to_ready()
+        self.clock.advance(300)
+        self.fake.enabled = False
+        self.assertIsNone(self.tick())
+        self.clock.advance(auto.QUIET_PERIOD_S * 2)
+        self.fake.enabled = True
+        self.tick()  # downloads again
+        self.assert_waits_a_whole_quiet_period()
+
+    def test_a_staged_bundle_dropped_before_a_long_sleep_leaves_no_watched_time(self):
+        self.bring_to_ready()
+        self.fake.manifest = None  # the release was withdrawn: the bundle is dropped, then a long sleep
+        self.assertEqual(self.tick(), self.DAY)
+        self.assertEqual(self.staging_dirs(), [])
+        self.clock.advance(self.DAY / 2)
+        self.fake.manifest = make_manifest("1.3.1", sha="c" * 64)  # a manual check finds a new one
+        self.tick()
+        self.assert_waits_a_whole_quiet_period()
+
+    def test_a_gate_that_cannot_be_read_counts_as_unwatched_time(self):
+        self.bring_to_ready()
+        self.fake.gate_error = RuntimeError("database is locked")
+        with self.assertRaises(RuntimeError):
+            self.tick()
+        self.clock.advance(auto.QUIET_PERIOD_S * 2)
+        self.fake.gate_error = None
+        self.assert_waits_a_whole_quiet_period()
+
+    def test_a_step_that_fails_before_the_gate_read_also_counts_as_unwatched_time(self):
+        self.bring_to_ready()  # its last step read the gate and asked for a short step
+        port = self.engine._port
+        self.engine._port = dataclasses.replace(port, view=mock.Mock(side_effect=RuntimeError("store unreadable")))
+        with self.assertRaises(RuntimeError):
+            self.tick()
+        self.engine._port = port
+        self.clock.advance(auto.QUIET_PERIOD_S * 2)
+        self.assert_waits_a_whole_quiet_period()
+
+    def test_a_staged_bundle_under_a_backoff_is_not_watched_and_then_waits(self):
+        self.bring_to_ready()
+        with self.engine._lock:  # a backoff while staged (a swap that did not land, say)
+            self.engine._work_retry_at = self.clock() + auto.BACKOFF_BASE_S
+        reads = self.fake.gate_reads
+        self.assertEqual(self.tick(), auto.BACKOFF_BASE_S)
+        self.assertEqual(self.fake.gate_reads, reads, "no gate read during the backoff")
+        self.clock.advance(auto.BACKOFF_BASE_S)
+        self.assert_waits_a_whole_quiet_period()
+
+    def test_the_end_of_its_own_download_or_install_wakes_the_loop(self):
+        with mock.patch.object(self.engine, "wake", wraps=self.engine.wake) as wake:
+            self.tick(2)  # check, then download and verify
+            self.assertEqual(wake.call_count, 1, "the download's end")
+            self.clock.advance(auto.QUIET_PERIOD_S)
+            self.tick()  # install: handed off
+            self.assertEqual(wake.call_count, 2, "the install's end")
+            self.fake.installs[0][1]({"recovered": True, "version": "1.3.0"})
+            self.assertEqual(wake.call_count, 3, "the watchdog's recovery")
+
+
 class RecordTests(AutoCase):
     def write_installing(self, frm="1.2.0", to="1.3.0") -> None:
         state_file.update(self.fake.record, installing={"from": frm, "to": to, "at": "2026-12-16T03:00:00Z"})
@@ -511,33 +678,103 @@ class Ctx:
 
 
 class RunLoopTests(unittest.TestCase):
-    def test_the_task_ticks_until_stopped_and_survives_a_failing_step(self):
-        stop = threading.Event()
-        ctx = Ctx(stop)
+    """The app task on a real thread and real time, with the real engine."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.stop = threading.Event()
+        self.addCleanup(self.stop.set)
+        self.ctx = Ctx(self.stop)
+        self.fake = FakePort(Path(tmp.name), time.monotonic)
+        self.fake.feed = None  # up to date
+        check = self.fake.request_check
+
+        def check_then_wake():  # as the service does when a check job ends
+            reply = check()
+            self.engine.wake()
+            return reply
+        self.fake.request_check = check_then_wake
+        self.engine = auto.AutoUpdater(self.fake.port())
+        auto.attach(self.ctx, self.engine)
+        self.delays: list = []
+        self.stepped = threading.Condition()
+        real_tick = self.engine.tick
+
+        def tick():
+            delay = real_tick()
+            with self.stepped:
+                self.delays.append(delay)
+                self.stepped.notify_all()
+            return delay
+        self.engine.tick = tick
+
+    def start(self) -> threading.Thread:
+        patcher = mock.patch.object(auto, "STARTUP_DELAY_S", 0.0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        thread = threading.Thread(target=auto.run, args=(self.ctx,), daemon=True)
+        thread.start()
+        return thread
+
+    def steps_reach(self, count: int) -> None:
+        with self.stepped:
+            self.assertTrue(self.stepped.wait_for(lambda: len(self.delays) >= count, timeout=5),
+                            f"{len(self.delays)} steps, not {count}")
+
+    def test_idle_it_sleeps_to_the_daily_check_and_wakes_or_stops_at_once(self):
+        thread = self.start()
+        self.steps_reach(2)  # the check, then idle
+        self.assertGreater(self.delays[1], AUTO_CHECK_INTERVAL_S - 60)
+        time.sleep(0.3)
+        self.assertEqual(len(self.delays), 2, "asleep: no step, no gate read")
+        self.assertEqual((self.fake.checks, self.fake.gate_reads), (1, 0))
+        auto.wake(self.ctx)  # a setting changed
+        self.steps_reach(3)
+        self.fake.enabled = False
+        auto.wake(self.ctx)
+        self.steps_reach(4)
+        self.assertIsNone(self.delays[3], "off: asleep until woken")
+        started = time.monotonic()
+        self.stop.set()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(time.monotonic() - started, 2.0, "a stop ends the task at once")
+        self.assertEqual(len(self.delays), 4)
+
+    def test_a_failing_step_is_logged_and_the_task_goes_on(self):
         calls = []
 
-        class Engine:
-            def tick(self):
-                calls.append(1)
-                if len(calls) == 1:
-                    raise RuntimeError("one bad step")
-                if len(calls) == 3:
-                    stop.set()
-
-        auto.attach(ctx, Engine())
-        with mock.patch.object(auto, "STARTUP_DELAY_S", 0.0), mock.patch.object(auto, "POLL_S", 0.0):
-            with self.assertLogs(auto.log, "ERROR"):
-                auto.run(ctx)
+        def tick():
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("one bad step")
+            if len(calls) == 3:
+                self.stop.set()
+            return 0.0
+        self.engine.tick = tick
+        with mock.patch.object(auto, "STAGED_POLL_S", 0.0), self.assertLogs(auto.log, "ERROR"):
+            thread = self.start()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
         self.assertEqual(len(calls), 3)
 
     def test_a_stop_during_start_up_ticks_nothing(self):
-        stop = threading.Event()
-        stop.set()
-        ctx = Ctx(stop)
+        self.stop.set()
         engine = mock.Mock()
-        auto.attach(ctx, engine)
-        auto.run(ctx)
+        auto.attach(self.ctx, engine)
+        auto.run(self.ctx)
         engine.tick.assert_not_called()
+
+    def test_without_an_engine_the_task_ends(self):
+        ctx = Ctx(threading.Event())
+        self.addCleanup(ctx.stop.set)
+        with mock.patch.object(auto, "STARTUP_DELAY_S", 0.0):
+            auto.run(ctx)  # returns: nothing to step
+
+    def test_wake_without_an_engine_or_a_context_is_harmless(self):
+        auto.wake(Ctx(threading.Event()))
+        auto.wake(None)
 
 
 if __name__ == "__main__":

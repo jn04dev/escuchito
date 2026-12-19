@@ -2,8 +2,9 @@
 
 Follows ``services.py`` / ``pendant_service.py`` / ``models/service.py`` contracts:
 * ``updater.status``: synchronous snapshot of current version, cached update state, and live active-work guard.
-* ``updater.check``: checks signed manifest off the RPC read loop via ``JobRunner``; quiet startup checks
-  are throttled (6h) and fail silently when offline.
+* ``updater.check``: checks signed manifest off the RPC read loop via ``JobRunner``; quiet (background)
+  checks are throttled to one a day (``AUTO_CHECK_INTERVAL_S``) and fail silently when offline; a
+  check the user asks for is never throttled.
 * ``updater.install``: fails closed if recording, sync, transcription, pairing, model download, or export
   is active (checked BOTH before download AND again right before spawning the atomic swapper).
 * ``updater.cancel``: cancels an active download before swap handoff.
@@ -11,7 +12,8 @@ Follows ``services.py`` / ``pendant_service.py`` / ``models/service.py`` contrac
 The download-and-verify half lives in ``pipeline`` and the swap hand-off in ``_hand_off``
 below, so the idle auto-updater (``auto``) runs exactly this code through its ``Port``; it
 adds an ``auto`` block (its quiet status) and ``completed`` (the version a swap just
-installed, read once at start-up from ``updater.json``) to ``updater.status``.
+installed, read once at start-up from ``updater.json``) to ``updater.status``. The engine sleeps
+between steps: every check, install or watchdog recovery that ends here wakes it.
 """
 from __future__ import annotations
 
@@ -45,7 +47,7 @@ from .manifest import (
 
 log = logging.getLogger(__name__)
 
-AUTO_CHECK_INTERVAL_S = 6 * 3600.0
+AUTO_CHECK_INTERVAL_S = 24 * 3600.0
 
 
 @dataclass
@@ -290,6 +292,7 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
                     state["check_job_id"] = None
                 state["check_seq"] += 1
                 state["check_ok"] = ok
+            engine.wake()  # a manual check may have found an update for it to fetch
 
     def install(params: Any) -> dict[str, Any]:
         if params is not None and not isinstance(params, dict):
@@ -335,6 +338,7 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
         with lock:
             if state["install_job_id"] == -1:
                 state["install_job_id"] = job_id
+        engine.wake()  # a background download of its own gives way at once
         return {"job_id": job_id, "version": manifest.version}
 
     def _run_install(job, hooks: UpdaterHooks, manifest: UpdateManifest, target_app: Path) -> dict[str, Any]:
@@ -386,6 +390,7 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
                 if not handed_off:
                     state["swapping"] = False
                     gate.release_shutdown()
+            engine.wake()
 
     def _hand_off(
         job,
@@ -482,6 +487,7 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
                     state_file.update(record, installing=None)
                 if on_recovered is not None:
                     on_recovered()
+                engine.wake()
 
         watchdog = threading.Timer(35.0, _recover_if_still_alive)
         watchdog.daemon = True
@@ -560,6 +566,7 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
 
     def _view() -> dict[str, Any]:
         with lock:
+            last = state["last_checked_mono"]
             return {
                 "manifest": state["manifest"],
                 "check_job_id": state["check_job_id"],
@@ -567,6 +574,9 @@ def handlers(ctx) -> dict[str, Callable[[Any], dict[str, Any]]]:
                 "swapping": state["swapping"],
                 "check_seq": state["check_seq"],
                 "check_ok": state["check_ok"],
+                # Seconds until the daily throttle lets a quiet check start (0: now).
+                "check_due_in": (max(0.0, last + AUTO_CHECK_INTERVAL_S - time.monotonic())
+                                 if last > 0 else 0.0),
             }
 
     def _idle_reason() -> Optional[str]:

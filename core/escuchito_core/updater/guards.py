@@ -3,7 +3,8 @@
 ``update_blocked_from_app``: may the user's own click swap the app now? It refuses while
 recording (open or paused), transcribing, syncing the pendant, pairing, checking devices,
 emptying the pendant, with a model download or export job running (``BLOCKING_JOB_KINDS``;
-exports run as the ``export`` job kind), or with a command pending.
+exports run as the ``export`` job kind), with a command pending, or while a file import is
+being staged (``import_claimed``).
 
 ``idle_blocked_reason``: may an install nobody asked for swap the app now? It is that guard
 plus, while the worker is alive, the work it is about to pick up or is doing between the
@@ -18,7 +19,23 @@ worker that crashed for good, say) must not hold back the update that may fix it
 manual guard's checks always apply.
 
 Each guard reads the store from one SQLite snapshot; ``idle_blocked_reason``'s own snapshot
-reads every segment state that means work again, so no state change between the two is missed.
+reads every segment state and import claim that means work again, so no state change between
+the two is missed.
+
+IMPORTS. Every import (a watched folder, a USB recorder, a Limitless pendant drain, a dropped
+file, a re-transcription) goes through ``pipeline.ingest.WatchIngest``: it copies the file to
+a private temporary file and hashes it, claims an ``ingest_files`` row (``queued``, no
+recording yet), moves the copy into ``staging/``, then in one transaction makes the recording
+(a ``captured`` segment) and marks the row ``copied``. From there the segment states cover the
+work. ``copied`` itself is not read: a row stays ``copied`` after transcription until the
+audio keep step or an expiry releases its staged copy, and for good when its transcription or
+audio conversion failed or its import predates that release, so reading it would hold updates
+back for good. Dropped files and re-transcriptions run as worker commands, which ``commands``
+already covers from start to end; a watcher's or a drain's copy before the claim leaves no row
+to read, and a swap that cuts it short only means the import runs again at the next start
+(nothing is marked done before the recording is made, and the original is never changed).
+Library index jobs (``library.fill``) commit each batch and resume at the next start, so they
+never hold an update.
 """
 from __future__ import annotations
 
@@ -32,6 +49,23 @@ from ..speakers import voice_failures
 # Job kinds a swap must never interrupt and that are refused while it is handed off.
 # ``export`` is the kind ``export.write`` submits; the method name is kept as well.
 BLOCKING_JOB_KINDS = frozenset({"models.download", "export", "export.write"})
+
+IMPORT_IN_PROGRESS = "Wait for file import to finish before installing update."
+# How long after a ``queued`` claim's ``first_seen_at`` (stamped before the file is copied)
+# it still counts as an import under way. A claim becomes a recording seconds after the copy,
+# so an older one was left by a process stopped mid-import (only a watcher's start-up pass
+# finishes or marks it), and must not hold updates back for good.
+IMPORT_CLAIM_MAX_AGE_S = 3600.0
+
+
+def import_claimed(conn, now: Optional[datetime] = None) -> bool:
+    """Whether an import claimed in the last ``IMPORT_CLAIM_MAX_AGE_S`` has no recording yet."""
+    now = now or datetime.now(timezone.utc)
+    for (stamp,) in conn.execute("SELECT first_seen_at FROM ingest_files WHERE status = 'queued'"):
+        claimed = _parse_timestamp(stamp)
+        if claimed is not None and abs((now - claimed).total_seconds()) <= IMPORT_CLAIM_MAX_AGE_S:
+            return True
+    return False
 
 
 def update_blocked_from_app(app: Any) -> Optional[str]:
@@ -67,6 +101,8 @@ def update_blocked_from_app(app: Any) -> Optional[str]:
                 return "Wait for active recording or transcription to finish before installing update."
             if conn.execute("SELECT 1 FROM commands WHERE done_at IS NULL LIMIT 1").fetchone() is not None:
                 return "Wait for active recording or background task to finish before installing update."
+            if import_claimed(conn):
+                return IMPORT_IN_PROGRESS
             meta = dict(
                 conn.execute(
                     "SELECT key, value FROM meta WHERE key IN "
@@ -147,6 +183,8 @@ def idle_blocked_reason(app: Any) -> Optional[str]:
             if conn.execute("SELECT 1 FROM segments WHERE status IN ('recording', 'transcribing') "
                             "LIMIT 1").fetchone() is not None:
                 return "Wait for active recording or transcription to finish before installing update."
+            if import_claimed(conn):
+                return IMPORT_IN_PROGRESS
             if conn.execute("SELECT 1 FROM segments WHERE status = 'captured' LIMIT 1").fetchone() is not None:
                 return TRANSCRIPTION_QUEUED
             if speaker_store.running(conn) or speaker_store.next_pending(conn) is not None:

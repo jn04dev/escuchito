@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import app_tasks, commands, pendant_service, runtime, review, services, trash, updater, worker_restart, worker_restart_service
+from .updater import auto as auto_update
 from .app_metrics import (_iso_timestamp, _metric_number, _parse_timestamp,
                           _stale_metric, _storage_percent, build_health_checks)
 from .jobs import JobRunner
@@ -426,6 +427,8 @@ class AppService:
             raise
         self.paths = new_paths
         self.settings = candidate
+        if "auto_update_when_idle" in changed:
+            auto_update.wake(getattr(self, "ctx", None))   # it sleeps until woken or a check is due
         if old_settings.consent_accepted and not candidate.consent_accepted:
             self._shutdown_children(final=False)
         restart_keys = {"standby_enabled", "watch_folders", "usb_recorders", "transcripts_dir"}

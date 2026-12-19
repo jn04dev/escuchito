@@ -2,7 +2,8 @@
 
 The scheduler drives the same handlers the Settings buttons call: a signed manifest from a
 fake feed, a fake download and verification, a fake swap helper, a synchronous job runner.
-These tests check the shared code path end to end: the 6 h throttle, the stricter guard
+These tests check the shared code path end to end: the daily throttle (a check the user asks
+for is never throttled) and the wake-ups the service gives the sleeping engine, the stricter guard
 re-checked right before the swap (a deferral keeps the bundle and shows no error), quiet
 failures, no retry after a verification failure, the watchdog's quiet recovery, the
 ``installing`` record and the "Updated to version X" notice it gives at the next start,
@@ -16,6 +17,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from escuchito_core import jobs, services
@@ -181,12 +183,31 @@ class EndToEndTests(ServiceCase):
         self.assertNotIn("installing", state_file.read(app.record))
         self.assertIsNone(self.harness(current="1.3.0").status()["completed"], "shown after one start only")
 
-    def test_quiet_checks_respect_the_six_hour_throttle(self):
+    def test_quiet_checks_respect_the_daily_throttle(self):
         app = self.harness(current="1.3.0")  # up to date
         for _ in range(6):
             app.engine.tick()
         self.assertEqual(app.fetches, 1)
         self.assertEqual((app.status()["state"], app.status()["auto"]["state"]), ("idle", "idle"))
+
+    def test_quiet_checks_are_daily_and_one_the_user_asks_for_is_never_throttled(self):
+        day = 24 * 3600.0
+        clock = [5000.0]
+        with mock.patch.object(updater_service, "time", SimpleNamespace(monotonic=lambda: clock[0])):
+            app = self.harness(current="1.3.0")  # up to date
+            app.engine.tick()  # the quiet check
+            self.assertAlmostEqual(app.engine.tick(), day, delta=0.01, msg="asleep until the next day's check")
+            clock[0] += day - 1
+            self.assertAlmostEqual(app.engine.tick(), 1.0, delta=0.01)
+            self.assertEqual(app.fetches, 1)
+            app.h["updater.check"]({"user_initiated": True})
+            self.assertEqual(app.fetches, 2, "Check for Updates runs at once")
+            app.h["updater.check"]({"user_initiated": True})
+            self.assertEqual(app.fetches, 3)
+            self.assertAlmostEqual(app.engine.tick(), day, delta=0.01, msg="the next quiet check counts from the last check")
+            clock[0] += day
+            app.engine.tick()
+            self.assertEqual(app.fetches, 4)
 
     def test_offline_is_quiet_and_never_loops_hot(self):
         app = self.harness()
@@ -201,11 +222,34 @@ class EndToEndTests(ServiceCase):
         self.assertNotIn("failed", app.states("updater.check"))
 
 
+class WakeTests(ServiceCase):
+    def test_a_check_the_user_asks_for_wakes_the_engine_which_then_downloads(self):
+        app = self.harness()
+        with mock.patch.object(app.engine, "wake", wraps=app.engine.wake) as wake:
+            app.h["updater.check"]({"user_initiated": True})
+            self.assertEqual(wake.call_count, 1)
+            self.assertEqual(app.downloads, 0)
+            app.engine.tick()
+            self.assertEqual(app.downloads, 1, "no quiet check of its own: the update is fetched")
+            self.assertEqual(app.fetches, 1)
+
+    def test_a_manual_install_wakes_the_engine_when_it_starts_and_ends(self):
+        app = self.harness()
+        app.h["updater.check"]({"user_initiated": True})
+        with mock.patch.object(app.engine, "wake", wraps=app.engine.wake) as wake:
+            app.h["updater.install"](None)  # the job runs inside submit here: its end, then its start
+            self.assertEqual(len(app.spawned), 1)
+            self.assertEqual(wake.call_count, 2)
+            FakeTimer.made[-1].fn()  # the watchdog: the app did not quit
+            self.assertEqual(wake.call_count, 3)
+
+
 class DeferralTests(ServiceCase):
     def test_work_that_starts_before_the_swap_defers_it_and_the_bundle_is_kept(self):
         app = self.harness()
-        # The engine's own reads say idle; the re-check right before the swap says busy.
-        app.idle_answers = [None, None, None, "Waiting for queued recordings to be transcribed."]
+        # The engine's own reads say idle (the download's step and the install's; the check's
+        # step reads none, nothing being on offer yet); the re-check right before the swap says busy.
+        app.idle_answers = [None, None, "Waiting for queued recordings to be transcribed."]
         self.to_hand_off(app)
         self.assertEqual(app.spawned, [])
         status = app.status()
