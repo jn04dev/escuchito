@@ -84,7 +84,7 @@ test('People says how well each voice is known while names are suggested, and no
   const wrap = inner => ({ ...inner, call: async (method, params) => {
     const answer = await inner.call(method, params);
     if (method !== 'people.list') return answer;
-    return { people: answer.people.map(p => {
+    return { ...answer, people: answer.people.map(p => {
       const n = levels[p.name];
       return { ...p, voiceprints: n, maturity: n >= 10 ? 'mature' : n >= 3 ? 'growing' : n ? 'new' : null, profile_recordings: n || null };
     }) };
@@ -154,6 +154,34 @@ test('Delete all saved voices asks first, deletes every voiceprint, keeps the pe
   assert.ok([...doc.querySelectorAll('.toast')].some(toast => /Deleted 3 saved voices/.test(words(toast))));
   assert.equal(doc.querySelector('[data-action="delete-voiceprints"]').disabled, true);
   assert.match(words(doc.querySelector('[data-setting="voiceprints"]')), /No voices are saved/);
+});
+
+test('voices saved without a name are counted and can be deleted with no person named at all (SPK-16)', async () => {
+  const { doc, core, settle } = await open({ core: { empty: true, unnamedVoices: 5 } });
+  const row = doc.querySelector('[data-setting="voiceprints"]');
+  const button = doc.querySelector('[data-action="delete-voiceprints"]');
+  assert.equal(doc.querySelectorAll('.person').length, 0);
+  assert.match(words(row), /5 saved voices/);
+  assert.equal(button.disabled, false);
+  button.click();
+  await settle();
+  assert.match(words(sheet(doc)), /Delete all 5 saved voices\?/);
+  sheet(doc).querySelector('[data-action="delete"]').click();
+  await settle();
+  assert.equal((await core.call('people.list')).saved_voices, 0);
+  assert.ok([...doc.querySelectorAll('.toast')].some(toast => /Deleted 5 saved voices/.test(words(toast))));
+  assert.match(words(row), /No voices are saved/);
+  assert.equal(button.disabled, true);
+});
+
+test('saved voices with a name and without are counted together, and one alone reads as one', async () => {
+  const both = await open({ core: { unnamedVoices: 2 } });
+  assert.match(words(both.doc.querySelector('[data-setting="voiceprints"]')), /5 saved voices/);
+  const { doc, settle } = await open({ core: { empty: true, unnamedVoices: 1 } });
+  assert.match(words(doc.querySelector('[data-setting="voiceprints"]')), /1 saved voice,/);
+  doc.querySelector('[data-action="delete-voiceprints"]').click();
+  await settle();
+  assert.match(words(sheet(doc)), /Delete the 1 saved voice\?/);
 });
 
 // The core ends every speaker Undo when it takes "Delete all saved voices", and keeps it when it

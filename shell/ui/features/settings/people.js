@@ -6,8 +6,10 @@
 // (`people.delete`; the window's speaker Undo ends with it, taken or refused, as the core's
 // does). "Delete all saved voices" asks first too, and keeps the people
 // (`people.delete_voiceprints` with `confirm: true`), and once the core takes it, the window's
-// speaker Undo ends with the core's (speakers.js `undoEnded`). The list is asked again when the library
-// changes (an edit in the reader adds or renames a person). A voiceprint never reaches the page.
+// speaker Undo ends with the core's (speakers.js `undoEnded`). It counts every saved voice, those
+// without a name too, which are nobody's in the list (`saved_voices` of `people.list`). The list
+// is asked again when the library changes (an edit in the reader adds or renames a person). A
+// voiceprint never reaches the page.
 import { reasonOf, settingRow } from './form.js';
 import { undoEnded } from '../speakers/speakers.js';
 
@@ -15,6 +17,7 @@ export function mountPeople(body, ctx) {
   const { app, t, h } = ctx;
   let alive = true;
   let people = [];
+  let savedVoices = 0;
 
   const list = h('ul', { class: 'people' });
   const peopleRow = settingRow(ctx, { key: 'people', group: true, label: t('people'), help: t('peopleHelp'), control: list });
@@ -43,9 +46,8 @@ export function mountPeople(body, ctx) {
         h('button', { type: 'button', class: 'button', dataset: { action: 'person-rename' }, 'aria-label': t('renameNamed', { name: one.name }), on: { click: () => rename(one) } }, t('rename')),
         h('button', { type: 'button', class: 'button', dataset: { action: 'person-delete' }, 'aria-label': t('deleteNamed', { name: one.name }), on: { click: () => remove(one) } }, t('delete')))))
       : [h('li', { class: 'people-empty' }, t('peopleEmpty'))]));
-    const total = people.reduce((sum, one) => sum + (one.voiceprints ?? 0), 0);
-    saved.replaceChildren(total ? (total === 1 ? t('savedVoicesOne') : t('savedVoicesMany', { count: total })) : t('savedVoicesNone'));
-    deleteAll.disabled = total === 0;
+    saved.replaceChildren(savedVoices ? (savedVoices === 1 ? t('savedVoicesOne') : t('savedVoicesMany', { count: savedVoices })) : t('savedVoicesNone'));
+    deleteAll.disabled = savedVoices === 0;
   }
 
   async function load() {
@@ -57,6 +59,7 @@ export function mountPeople(body, ctx) {
     }
     if (!alive) return;
     people = answer.people ?? [];
+    savedVoices = answer.saved_voices ?? 0;
     draw();
   }
 
@@ -107,9 +110,8 @@ export function mountPeople(body, ctx) {
   }
 
   deleteAll.addEventListener('click', () => {
-    const total = people.reduce((sum, one) => sum + (one.voiceprints ?? 0), 0);
     app.sheet({
-      title: total === 1 ? t('deleteVoiceprintsTitleOne') : t('deleteVoiceprintsTitle', { count: total }),
+      title: savedVoices === 1 ? t('deleteVoiceprintsTitleOne') : t('deleteVoiceprintsTitle', { count: savedVoices }),
       body: t('deleteVoiceprintsBody'),
       actions: [{ id: 'cancel', label: t('cancel') }, { id: 'delete', label: t('deleteVoiceprints'), kind: 'danger' }],
       onAction: async id => {

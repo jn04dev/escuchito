@@ -9,7 +9,8 @@
 // back as they were, offers included. A suggestion is shown and answered only
 // while the setting `suggest_names` is on (SPK-9), for an unnamed speaker merged into none whose
 // person has a saved voice; an answer is an edit of its own kind. Voiceprints are only counted
-// (a person's `voiceprints`, all of the current model); deleting a person, or "Delete all saved
+// (a person's `voiceprints`, all of the current model, and `data.unnamed_voices`, those of voices
+// without a name); deleting a person, or "Delete all saved
 // voices", deletes theirs. An
 // edit of a merged speaker or of a recording in Deleted is refused, as is a merge into a
 // merged speaker; a merge takes along the speakers already merged into the one it moves.
@@ -31,6 +32,8 @@ export function createSpeakerService({ data, settings, recording, findSpeaker, p
     return found;
   };
   const voiceprints = p => p.voiceprints ?? 0;
+  // voiceprints.py `saved_count`: every voice saved, with a name or without.
+  const savedVoices = () => data.people.reduce((sum, p) => sum + voiceprints(p), data.unnamed_voices ?? 0);
   // people.py `listing`: a profile only while names are suggested; auto_match.py `maturity`. Each
   // of a person's voiceprints here is of a recording of its own.
   const known = p => {
@@ -269,7 +272,7 @@ export function createSpeakerService({ data, settings, recording, findSpeaker, p
       // people.py:76-84 `listing`: recordings outside Deleted where a speaker merged into none
       // names them.
       recordings: data.recordings.filter(r => !r.deleted && r.speakers.some(s => s.person_id === p.id && !s.merged_into)).length,
-    })) }),
+    })), saved_voices: savedVoices() }),
     'people.rename': given => {
       const p = person(given?.person_id) ?? refuse('Refused', 'that person no longer exists');
       const text = clean(given?.name);
@@ -294,8 +297,9 @@ export function createSpeakerService({ data, settings, recording, findSpeaker, p
     'people.delete_voiceprints': given => {
       if (given?.confirm !== true) refuse('Refused', '"Delete all saved voices" needs {"confirm": true}');
       // people_service.py: every voiceprint goes, Undo ends, and the change mark moves.
-      const gone = data.people.reduce((sum, p) => sum + voiceprints(p), 0);
+      const gone = savedVoices();
       for (const p of data.people) p.voiceprints = 0;
+      data.unnamed_voices = 0;
       last = null;
       changed();
       return { voiceprints: gone };

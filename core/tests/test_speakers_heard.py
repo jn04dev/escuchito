@@ -28,6 +28,9 @@ class HeardCase(VoiceJobTestCase):
         every = [r[0] for r in self.conn.execute("SELECT id FROM speakers")]
         return sorted(heard.load(self.conn, every, MODEL))
 
+    def saved(self) -> int:
+        return self.call("people.list")["saved_voices"]
+
     def lose_audio(self):
         """The keep time of every recording has ended."""
         self.conn.execute("UPDATE segments SET kept_audio_state = 'expired', kept_audio_path = NULL")
@@ -75,6 +78,13 @@ class OnceTests(HeardCase):
         # An older version of the app moves turns without knowing of the kept voiceprint.
         self.conn.execute("UPDATE speaker_turns SET end_s = end_s - 1 WHERE speaker_id = ?", (self.same,))
         self.assertEqual(self.kept(), [self.named, self.other])
+
+    def test_each_saved_voice_is_counted_once_whether_a_person_has_it_or_not(self):
+        self.assertEqual(self.saved(), 3)   # one of a person, kept beside theirs, and two without a name
+        self.name(self.other, "Bea")        # named, and no voiceprint taken for Bea yet
+        self.assertEqual(self.saved(), 3)
+        self.run_steps()
+        self.assertEqual((self.saved(), len(self.prints())), (3, 2))
 
     def test_with_the_switch_off_nothing_is_compared_or_kept(self):
         self.name(self.other, "Bea")
@@ -223,6 +233,14 @@ class LabellingTests(HeardCase):
         for k in ids:
             np.testing.assert_array_equal(mine[k].vector, theirs[k].vector)
             self.assertAlmostEqual(mine[k].seconds, theirs[k].seconds, places=2)
+
+    def test_voices_kept_before_anyone_is_named_are_counted_and_deleted(self):
+        ids = self.label()
+        self.assertEqual((self.people(), self.prints(), self.saved()), ([], [], len(ids)))
+        self.assertEqual(self.call("people.delete_voiceprints", {"confirm": True}), {"voiceprints": len(ids)})
+        for table in ("voiceprints", "speaker_prints"):
+            self.assertEqual(self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0, table)
+        self.assertEqual(self.saved(), 0)
 
     def test_with_suggestions_off_it_keeps_none(self):
         self.switch(False)

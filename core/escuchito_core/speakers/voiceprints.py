@@ -107,14 +107,27 @@ def restore(conn, rows: list) -> None:
                      [tuple(r[c] for c in _COLUMNS) for r in rows])
 
 
+def saved_count(conn) -> int:
+    """How many voices are saved, those with no name too: what "Delete all saved voices"
+    deletes, each voice once. A voice taken for a person has a row of its own beside theirs
+    (``heard``), which is not counted again; one with no such person's row, unnamed or
+    auto-matched, is. 0 only when neither table has a row."""
+    return conn.execute(
+        "SELECT (SELECT COUNT(*) FROM voiceprints) + (SELECT COUNT(*) FROM speaker_prints WHERE speaker_id "
+        "NOT IN (SELECT source_speaker_id FROM voiceprints WHERE source_speaker_id IS NOT NULL))").fetchone()[0]
+
+
 def delete_all(conn) -> int:
     """"Delete all saved voices" (SPK-16): every stored voiceprint goes, and every
     suggestion still offered (each was made from them). What **Not them** said stays, and
     so do the marks of speakers already taken from, so the step does not take them again. The
-    voiceprints of the voices with no name (``heard``) go too."""
+    voiceprints of the voices with no name (``heard``) go too. Returns how many voices were
+    saved (``saved_count``)."""
+    gone = saved_count(conn)
     conn.execute("DELETE FROM speaker_suggestions WHERE state = 'offered'")
     heard.drop_all(conn)
-    return conn.execute("DELETE FROM voiceprints").rowcount
+    conn.execute("DELETE FROM voiceprints")
+    return gone
 
 
 def to_blob(vector) -> bytes:
