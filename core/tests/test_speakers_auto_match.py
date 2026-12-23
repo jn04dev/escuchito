@@ -14,6 +14,7 @@ from escuchito_core.settings import Settings, save_settings, validate
 from escuchito_core.speakers import auto_match, constants, people, profile, voice_job, voiceprints
 
 from tests._voices_fakes import VoiceJobTestCase
+from tests.test_speakers_voice_job_safety import OnLoad
 
 
 def match(score=0.95, margin=0.5, sessions=3, runner_up=2, person=1):
@@ -123,6 +124,47 @@ class AutoMatchTestCase(VoiceJobTestCase):
 
     def shown_auto(self) -> dict:
         return {s["id"]: s["auto"] for s in body.speakers_of(self.conn, [self.sid])[self.sid].listed}
+
+
+class EditedMeanwhileTests(AutoMatchTestCase):
+    """The user edits an unnamed voice after the step chose it and before the step reads the
+    recording: the edit stands, though the voice is a sure match for Person A."""
+
+    def edited(self, method, params=lambda case: {}):
+        self.sid, (self.same, self.other) = self.labelled([[(0, 70)], (1, [(70, 110)])], kept=True)
+        hook = OnLoad(self.embedder, lambda: self.call(method, {"speaker_id": self.same, **params(self)}))
+        self.assertEqual(self.step(), 1)
+        self.assertTrue(hook.done)
+        self.assertNotIn(self.same, [k for k, _person, _state in self.suggestions()])
+        self.assertEqual(self.mark(self.same), {})
+        self.assertEqual(self.kept(self.same), 0)
+        self.assertEqual(self.kept(self.other), 1)   # the voice nobody touched is still looked at
+
+    def kept(self, speaker_id) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM speaker_prints WHERE speaker_id = ?",
+                                 (speaker_id,)).fetchone()[0]
+
+    def test_a_name_the_user_gives_is_not_overwritten(self):
+        self.edited("speakers.name", lambda case: {"name": "Person B"})
+        b = self.speaker(self.same)["person_id"]
+        self.assertNotIn(b, (None, self.a))
+        self.run_steps()   # it is due again, as a named one
+        self.assertEqual(self.speaker(self.same)["person_id"], b)
+        self.assertIn((b, self.same), [(p["person_id"], p["source_speaker_id"]) for p in self.prints()])
+
+    def test_a_dismissed_voice_stays_dismissed_and_unnamed(self):
+        self.edited("speakers.dismiss")
+        self.run_steps()
+        row = self.speaker(self.same)
+        self.assertEqual((row["person_id"], row["dismissed"]), (None, 1))
+        self.assertEqual(self.kept(self.same), 0)
+
+    def test_a_voice_merged_into_another_is_not_looked_at_by_itself(self):
+        self.edited("speakers.merge", lambda case: {"into_speaker_id": case.other})
+        self.run_steps()
+        row, into = self.speaker(self.same), self.speaker(self.other)
+        self.assertEqual((row["person_id"], row["merged_into"]), (into["person_id"], self.other))
+        self.assertEqual((self.mark(self.same), self.kept(self.same)), ({}, 0))
 
 
 class AutoMatchTests(AutoMatchTestCase):

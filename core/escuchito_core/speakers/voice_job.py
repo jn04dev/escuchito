@@ -54,7 +54,8 @@ STORING. Everything a unit found is stored in one transaction, and only if the
 recording's speakers, names and turns are what they were when the unit read them: an edit
 made meanwhile wins, and the next call does the work again. A voiceprint is stored only
 for the person its speaker still has: a speaker named otherwise (or un-named) since the
-unit chose it stores nothing and is marked nothing, so it is due again.
+unit chose it stores nothing and is marked nothing, so it is due again. So does an unnamed
+one that was named, dismissed or merged since: what the user said of it stands.
 
 ORDER AND MEMORY. The step waits while a segment waits for transcription (SPK-1) and
 while a speaker job waits or runs, so the speaker step's models are released before this
@@ -371,11 +372,16 @@ def _store(ctx, unit: _Unit, found: dict, read: tuple) -> None:
         if _recording(conn, sid) != read or store.deleted(conn, sid):
             log.info("voiceprints: recording %s changed meanwhile; it is looked at again", sid)
             return
-        named = {k: person for k, person, _into, _dismissed in read[0]}   # read is the recording as it is now
+        # ``read`` is the recording as it is now, but an edit may have come after the unit chose
+        # its speakers and before it read the recording: those edited are due again, or no more.
+        named = {k: person for k, person, into, _dismissed in read[0] if into is None}
         for k in [k for k, person in unit.take.items() if named.get(k) != person]:
-            # Named otherwise since the unit chose it: due again.
             log.info("voiceprints: speaker %s changed name meanwhile; it is looked at again", k)
             del unit.take[k]
+        unnamed = {k for k, person, into, dismissed in read[0] if person is None and into is None and not dismissed}
+        for k in [k for k in unit.check if k not in unnamed]:
+            log.info("voiceprints: speaker %s was named, dismissed or merged meanwhile; that stands", k)
+            unit.check.remove(k)
         voices = {k: found[k] for k in (*unit.take, *unit.check)}
         for k, voice in voices.items():
             if voice is not None:
