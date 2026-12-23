@@ -14,6 +14,28 @@ PARAKEET = "parakeet-ultra-Q8_0"
 DIARIZATION = "Nemotron-3-Diarization-Q8_0"
 SEGMENTATION = "sherpa-onnx-pyannote-segmentation-3-0"
 VOICEPRINT = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced"
+# Where huggingface.co may send a download: every hf.co host of the CDN and file storage in
+# https://huggingface.co/.well-known/meta.json, read on 2026-12-23. On that day one download
+# went to the first and the next to the second.
+HF_DELIVERY = [
+    "us.aws.cdn.hf.co",
+    "us.gcp.cdn.hf.co",
+    "aws.cdn.hf.co",
+    "us-east-1.aws.cdn.hf.co",
+    "us-west-2.aws.cdn.hf.co",
+    "eu-west-3.aws.cdn.hf.co",
+    "ap-southeast-1.aws.cdn.hf.co",
+    "us-east1.us.gcp.cdn.hf.co",
+    "us-central1.us.gcp.cdn.hf.co",
+    "us-west4.us.gcp.cdn.hf.co",
+    "europe-west4.us.gcp.cdn.hf.co",
+    "asia-southeast1.us.gcp.cdn.hf.co",
+    "cdn-lfs.hf.co",
+    "cdn-lfs-us-1.hf.co",
+    "cdn-lfs-eu-1.hf.co",
+    "transfer.xethub.hf.co",
+    "transfer.xethub-eu.hf.co",
+]
 # MOD-2: host and delivery hosts, repository or release, file name, size, sha256,
 # licence, notice, whether it is an archive to extract.
 NINE = ("host", "delivery_hosts", "repository", "file", "size", "sha256", "licence",
@@ -54,13 +76,13 @@ class ShippedCatalogueTests(unittest.TestCase):
         entries = by_id()
         speech = entries[PARAKEET]
         self.assertEqual((speech["host"], speech["delivery_hosts"], speech["repository"], speech["revision"]),
-                         ("huggingface.co", ["us.aws.cdn.hf.co"], "handy-computer/parakeet-ultra-gguf",
+                         ("huggingface.co", HF_DELIVERY, "handy-computer/parakeet-ultra-gguf",
                           "a1539be1b849ea7463b88343e5277b373d0c4ea9"))
         self.assertEqual(speech["url"], "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/"
                                         "a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf")
         labeller = entries[DIARIZATION]
         self.assertEqual((labeller["host"], labeller["delivery_hosts"], labeller["repository"], labeller["revision"]),
-                         ("huggingface.co", ["us.aws.cdn.hf.co"], "handy-computer/Nemotron-3-Diarization-gguf",
+                         ("huggingface.co", HF_DELIVERY, "handy-computer/Nemotron-3-Diarization-gguf",
                           "dfb4385f5adcd8a108821404b787dbf3835b4590"))
         self.assertEqual(labeller["url"], "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/"
                                           "dfb4385f5adcd8a108821404b787dbf3835b4590/Nemotron-3-Diarization-Q8_0.gguf")

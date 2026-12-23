@@ -78,6 +78,8 @@ export default {
   modelInApp: 'Instalado en la carpeta de modelos de Escuchito',
   modelShared: 'Encontrado en la caché compartida de Hugging Face, solo de lectura',
   modelNotInstalled: 'Sin instalar',
+  modelRecommended: 'Recomendado',
+  modelRecommendedMissing: 'Sin instalar. Mientras tanto, el modelo de respaldo indica quién habló, con menos precisión.',
   modelRefused: 'Rechazado: {problem}',
   modelFailed: 'La descarga falló: {reason}',
   modelPartial: 'Descargado {done} de {total}; la descarga continúa desde ahí.',

@@ -11,7 +11,7 @@ When you open Escuchito for the first time, setup walks you through:
 1. **Consent:** Explains that recordings are processed locally, audio from new recordings is kept for 30 days by default (configurable in Settings), and speakers are labelled locally. Recording and importing stay blocked until consent is accepted.
 2. **Source:** Choose an Omi pendant or the Mac's built-in microphone (you can switch at any time).
 3. **Export folder:** Pick where exported transcripts are saved (default `~/Documents/Escuchito`).
-4. **Models:** Download the local speech model (Parakeet Ultra Q8_0) and speaker models (Nemotron 3 Diarization, pyannote segmentation 3.0 as its backup, and 3D-Speaker CAM++). Nothing downloads until you press Download and confirm the model's licence notice. If the same verified files already exist in `HF_HUB_CACHE` (`~/.cache/huggingface/hub`), Escuchito can reuse them read-only.
+4. **Models:** Download the local speech model (Parakeet Ultra Q8_0) and speaker models (Nemotron 3 Diarization, marked Recommended because it labels who spoke most accurately, pyannote segmentation 3.0 as its backup, and 3D-Speaker CAM++). Nothing downloads until you press Download and confirm the model's licence notice. If the same verified files already exist in `HF_HUB_CACHE` (`~/.cache/huggingface/hub`), Escuchito can reuse them read-only.
 
 If you are upgrading from 0.2.10, Escuchito migrates your library automatically after taking a backup, preserves your paired pendant and settings, and shows a one-time 1.0.0 notice. You can remove obsolete 0.2.10 models in **Settings > Audio**.
 
@@ -68,7 +68,7 @@ Al abrir Escuchito por primera vez, la configuración te guía por:
 1. **Consentimiento:** Explica que las grabaciones se procesan en local, que el audio nuevo se conserva 30 días por defecto (configurable en Ajustes) y que las voces se etiquetan en tu Mac. Grabar e importar permanecen bloqueados hasta aceptar el consentimiento.
 2. **Fuente:** Elige un colgante Omi o el micrófono integrado del Mac (puedes cambiar en cualquier momento).
 3. **Carpeta de exportación:** Elige dónde se guardan las transcripciones exportadas (por defecto `~/Documents/Escuchito`).
-4. **Modelos:** Descarga el modelo de voz (Parakeet Ultra Q8_0) y los modelos de hablantes (Nemotron 3 Diarization, pyannote segmentation 3.0 como respaldo y 3D-Speaker CAM++). Nada se descarga hasta que pulses Descargar y confirmes el aviso de licencia. Si los mismos archivos verificados ya están en `HF_HUB_CACHE` (`~/.cache/huggingface/hub`), Escuchito puede usarlos en modo solo lectura.
+4. **Modelos:** Descarga el modelo de voz (Parakeet Ultra Q8_0) y los modelos de hablantes (Nemotron 3 Diarization, con la marca Recomendado porque indica con más precisión quién habló, pyannote segmentation 3.0 como respaldo y 3D-Speaker CAM++). Nada se descarga hasta que pulses Descargar y confirmes el aviso de licencia. Si los mismos archivos verificados ya están en `HF_HUB_CACHE` (`~/.cache/huggingface/hub`), Escuchito puede usarlos en modo solo lectura.
 
 Si actualizas desde 0.2.10, Escuchito hace una copia de seguridad automática antes de migrar tu biblioteca, conserva tu colgante emparejado y tus ajustes, y muestra un aviso único de 1.0.0. Puedes eliminar los modelos obsoletos de 0.2.10 en **Ajustes > Audio**.
 

@@ -54,6 +54,30 @@ test('every catalogue model shows, installed or not, with where it was found, it
   assert.equal(doc.querySelector('.settings-section select') === null, true);
 });
 
+test('Nemotron 3 is the one marked Recommended, and says what the backup does until it is installed', async () => {
+  const LABELS = 'Nemotron-3-Diarization-Q8_0';
+  const { doc, core, settle } = await openHeld();
+  assert.deepEqual([...doc.querySelectorAll('.model-recommended')].map(words), ['Recommended']);
+  assert.equal(words(row(doc, LABELS).querySelector('.model-recommended')), 'Recommended');
+  assert.match(words(row(doc, LABELS)), /Not installed\. Until it is, the backup model labels who spoke, less accurately\./);
+  assert.ok(row(doc, LABELS).querySelector('[data-action="model-download"]'));
+  press(doc, LABELS, 'model-download');
+  await settle();
+  assert.match(words(sheet(doc)), /Nemotron 3 Diarization/);
+  assert.equal((await core.call('models.list')).models[1].installed, false);   // the sheet's Download starts it
+});
+
+test('with no backup installed either, the recommended model says only that it is not installed', async () => {
+  const none = inner => ({ ...inner, call: async (method, params) => {
+    const answer = await inner.call(method, params);
+    if (method === 'models.list') answer.models = answer.models.map(m => ({ ...m, installed: false }));
+    return answer;
+  } });
+  const { doc } = await startInFakeWindow({ hash: '#/settings/transcription', overrides: { settings }, wrap: none });
+  assert.doesNotMatch(words(row(doc, 'Nemotron-3-Diarization-Q8_0')), /backup/);
+  assert.match(words(row(doc, 'Nemotron-3-Diarization-Q8_0')), /Recommended.*Not installed/);
+});
+
 test('a model found in the shared cache says so, read only (MOD-3)', async () => {
   const shared = inner => ({ ...inner, call: async (method, params) => {
     const answer = await inner.call(method, params);

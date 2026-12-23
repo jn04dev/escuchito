@@ -98,6 +98,7 @@ legend.setting-label { float: left; width: 100%; }
 .model-head, .licence-head, .settings .person { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
 .model-title, .licence-title, .settings .person-text { min-width: 0; }
 .model-name, .licence-name, .settings .person-name { font-weight: 600; }
+.model-recommended { display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); border-radius: 999px; background: var(--accent-fill); color: var(--on-accent); font-size: var(--text-small); white-space: nowrap; }
 .model-facts, .licence-id, .settings .person-facts { color: var(--muted); font-size: var(--text-small); }
 .model-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-top: var(--space-2); }
 .model-installed { display: grid; gap: var(--space-1); }
