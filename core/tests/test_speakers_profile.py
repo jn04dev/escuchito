@@ -45,6 +45,7 @@ class WeightTests(unittest.TestCase):
         self.assertEqual((constants.PROFILE_WEIGHT_TALK_S, constants.PROFILE_WEIGHT_FLOOR,
                           constants.PROFILE_TRIM_MIN_PRINTS, constants.PROFILE_TRIM_BELOW,
                           constants.PROFILE_KEEP_AT_LEAST), (300.0, 0.25, 4, 0.60, 3))
+        self.assertEqual(constants.PROFILE_MAX_RECORDINGS, 20)
 
 
 class BuildTests(unittest.TestCase):
@@ -79,6 +80,32 @@ class BuildTests(unittest.TestCase):
     def test_sessions_count_distinct_recordings_of_the_kept_voiceprints(self):
         p = profile.build(1, [stored(E0, 7), stored(E0, 7), stored(E0, None)])
         self.assertEqual(p.sessions, 1)
+
+    def test_a_recording_with_two_voiceprints_counts_once(self):
+        a, b = unit(1, 0, 0), unit(0, 1, 0)
+        p = profile.build(1, [stored(a, 1), stored(a, 1), stored(a, 1), stored(b, 2)])
+        np.testing.assert_allclose(p.centroid, unit(1, 1, 0), atol=1e-6)
+        self.assertEqual((p.prints, len(p.kept), p.sessions), (4, 2, 2))
+
+    def test_two_short_talks_of_one_recording_are_weighed_by_their_sum(self):
+        a, b = unit(1, 0, 0), unit(0, 1, 0)
+        p = profile.build(1, [stored(a, 1, 75.0), stored(a, 1, 75.0), stored(b, 2, 300.0)])   # 0.5 and 1
+        np.testing.assert_allclose(p.centroid, unit(0.5, 1, 0), atol=1e-6)
+
+    def test_the_newest_twenty_recordings_count(self):
+        old, new = at(0.9, 1), at(0.9, 2)   # 0.81 alike, so none is an outlier
+        p = profile.build(1, [*(stored(new, 100 + i) for i in range(20)), *(stored(old, i) for i in range(1, 6))])
+        self.assertEqual((p.prints, len(p.kept), p.sessions), (25, 20, 20))
+        np.testing.assert_allclose(p.centroid, new, atol=1e-6)
+
+    def test_an_outlier_takes_no_place_among_the_twenty(self):
+        p = profile.build(1, [*(stored(at(0.9, 1), i) for i in range(1, 22)), stored(at(0.0, 3), 99)])
+        self.assertEqual((len(p.kept), {k.session_id for k in p.kept}), (20, set(range(2, 22))))
+
+    def test_a_voiceprint_that_cannot_be_compared_is_left_out(self):
+        p = profile.build(1, [stored(E0, 1), stored(np.full(6, np.nan), 2), stored(np.zeros(6), 3)])
+        self.assertEqual((p.prints, len(p.kept)), (3, 1))
+        self.assertIsNone(profile.build(1, [stored(np.zeros(6), 3)]))
 
     def test_every_comparison_goes_through_suggest_similarity(self):
         calls = []
@@ -129,7 +156,7 @@ class LoadTests(unittest.TestCase):
         self.addCleanup(conn.close)
         conn.execute("CREATE TABLE speakers (id INTEGER PRIMARY KEY, talk_s REAL)")
         conn.execute("CREATE TABLE voiceprints (id INTEGER PRIMARY KEY, person_id INTEGER, model TEXT, vector BLOB, "
-                     "source_session_id INTEGER, source_speaker_id INTEGER)")
+                     "source_session_id INTEGER, source_speaker_id INTEGER, talk_s REAL, speech_s REAL)")
         conn.execute("INSERT INTO speakers VALUES (10, 75.0)")
         blob = lambda v: np.asarray(v, "<f4").tobytes()
         conn.executemany("INSERT INTO voiceprints(person_id, model, vector, source_session_id, source_speaker_id) "
@@ -140,6 +167,9 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(set(got), {1})
         np.testing.assert_allclose(got[1].centroid, unit(1.0, 0.25, 0), atol=1e-6)   # speaker 10's talk weighs 0.25
         self.assertEqual(got[1].sessions, 2)
+        # The talk stored with the voiceprint comes first: its speaker may have none left now.
+        conn.execute("UPDATE voiceprints SET talk_s = 150.0 WHERE source_speaker_id = 10")
+        np.testing.assert_allclose(profile.load(conn, "m")[1].centroid, unit(1.0, 0.5, 0), atol=1e-6)
 
 
 if __name__ == "__main__":

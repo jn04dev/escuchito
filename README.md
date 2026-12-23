@@ -9,7 +9,7 @@ Escuchito 1.3.2 targets Apple Silicon Macs running macOS 26.0 or later, includin
 ## Features
 
 - **On-device speech transcription (`transcribe.cpp`):** Runs Parakeet Ultra Q8_0 locally, downloaded on demand outside the app bundle (no PyTorch dependency).
-- **Speaker diarization and voice matching (`sherpa-onnx`):** Per-recording speaker labels with 5-second voice clips, People management, naming/merge/turn-move with Undo, a Voices to name queue with Dismiss, optional local voiceprint suggestions (off by default, stored only for confirmed names until removed), and optional auto-matching of well-known voices with one-click Undo or Keep (off by default; an auto-match never adds to a saved voice until you choose Keep).
+- **Speaker diarization (Nemotron 3 through `transcribe.cpp`, with `sherpa-onnx` as backup) and voice matching (`sherpa-onnx`):** Per-recording speaker labels with 5-second voice clips, People management, naming/merge/turn-move with Undo, a Voices to name queue with Dismiss, optional local voiceprint suggestions (off by default; while on, a voiceprint is kept for each named voice until removed, and for each unnamed one until it is dismissed or its recording goes to the Trash), and optional auto-matching with one-click Undo or Keep, which weighs how alike two voices are with how many recordings a person's voice is known from (off by default; an auto-match never adds to a saved voice until you choose Keep).
 - **On-device summaries:** Uses Apple's built-in on-device model via the bundled `escuchito-summarize` helper, clearly flagging filtered, incomplete, refused, or unavailable states.
 - **Multi-device capture and import:**
   - **Bluetooth wearables:** Omi CV 1 live BLE capture and fail-closed on-device storage sync, Omi DevKit 2 and OpenGlass live capture, multi-pendant switcher, Check pendant, Empty pendant, and factory-reset Limitless Pendant BLE flash-drain.
@@ -26,7 +26,7 @@ Escuchito splits responsibilities between a thin native desktop shell and a froz
 
 | Path | Role |
 |---|---|
-| `core/` | Python 3.12 (arm64) core: BLE/mic/USB/watch capture, `transcribe.cpp` ASR, `sherpa-onnx` diarization and voiceprints, HE-AAC audio store, SQLite + FTS5 library, Apple summary runner, atomic export, signed Ed25519 updater, and JSON-RPC stdio server. Frozen via PyInstaller inside the app bundle. |
+| `core/` | Python 3.12 (arm64) core: BLE/mic/USB/watch capture, `transcribe.cpp` ASR and diarization, `sherpa-onnx` voiceprints and backup diarization, HE-AAC audio store, SQLite + FTS5 library, Apple summary runner, atomic export, signed Ed25519 updater, and JSON-RPC stdio server. Frozen via PyInstaller inside the app bundle. |
 | `shell/` | Tauri v2 shell (`src-tauri/`) and plain ES-module UI (`ui/`): main window, compact menu-bar panel, runtime asset protocol scope, and EN/ES i18n dictionaries with zero npm runtime dependencies. |
 | `build/` | Build, audio vendoring, PyInstaller freezing (`package_core.py`), macOS app/DMG packaging (`package_mac.py`), bundle verification (`bundle_check.py`), scratch runner (`run_scratch.py`), and sandbox profiles. |
 | `scripts/` | Release staging (`stage-release.sh`), release publishing (`publish-release.sh`), version parity checker (`set_version.py`), and file-size guard. |

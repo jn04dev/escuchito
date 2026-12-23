@@ -116,7 +116,7 @@ class EngineLiveTest(unittest.TestCase):
         a stand-in, so this pins the stand-in's surface to the real one."""
         import transcribe_cpp as t
 
-        self.assertEqual(t.__version__, "0.4.2")
+        self.assertEqual(t.__version__, "0.6.0")
         self.assertTrue(issubclass(t.OutputTruncated, t.TranscribeError))
         run = inspect.signature(t.Session.run).parameters
         self.assertEqual((run["language"].default, run["timestamps"].default), (None, "auto"))

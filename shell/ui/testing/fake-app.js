@@ -21,6 +21,7 @@ const OBSOLETE = Object.freeze([
 ]);
 const MODELS = [
   { id: 'parakeet-ultra-Q8_0', kind: 'speech', name: 'Parakeet Ultra (Q8_0)', file: 'parakeet-ultra-Q8_0.gguf', size: 740363168, licence: 'CC-BY-4.0', archive: false },
+  { id: 'Nemotron-3-Diarization-Q8_0', kind: 'diarization', name: 'Nemotron 3 Diarization (Q8_0)', file: 'Nemotron-3-Diarization-Q8_0.gguf', size: 108664384, licence: 'OpenMDW-1.1', archive: false },
   { id: 'sherpa-onnx-pyannote-segmentation-3-0', kind: 'segmentation', name: 'pyannote segmentation 3.0', file: 'sherpa-onnx-pyannote-segmentation-3-0.tar.bz2', size: 6958444, licence: 'MIT', archive: true },
   { id: '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced', kind: 'voiceprint', name: '3D-Speaker CAM++', file: '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx', size: 28_000_000, licence: 'Apache-2.0', archive: false },
 ];

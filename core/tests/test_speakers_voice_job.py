@@ -98,19 +98,20 @@ class Sat29Tests(VoiceJobTestCase):
 class MovedSpeechTests(VoiceJobTestCase):
     """Ruling P3 (section 2, C2b): a move that takes turns out of a named speaker drops the
     voiceprint taken from it, held for Undo as a rename's is; the step takes a new one from
-    the speech that remains. Here the engine gave speaker 1 a stretch of voice 1."""
+    the speech that remains. Here the engine gave speaker 1 as much of voice 1 as of its own
+    (less than half would be left out of the voiceprint: ``embed._agreeing``)."""
 
     def setUp(self):
         super().setUp()
         self.switch(True)
-        audio = [(76.0, [(0, 40, 0), (40, 70, 1), (70, 76, 1)])]
-        self.sid, (self.one, self.two) = self.labelled([(0, [(0, 40), (40, 70)]), (1, [(70, 76)])],
+        audio = [(66.0, [(0, 30, 0), (30, 60, 1), (60, 66, 1)])]
+        self.sid, (self.one, self.two) = self.labelled([(0, [(0, 30), (30, 60)]), (1, [(60, 66)])],
                                                        kept=True, segments=audio)
         self.a = self.call("speakers.name", {"speaker_id": self.one, "name": "Person A"})["person_id"]
         self.run_steps()
         (self.first,) = [p["id"] for p in self.prints()]
         self.assertGreater(self.vector(self.first)[1], 0)   # voice 1 is in it
-        self.turn = self.conn.execute("SELECT id FROM speaker_turns WHERE speaker_id = ? AND start_s = 40",
+        self.turn = self.conn.execute("SELECT id FROM speaker_turns WHERE speaker_id = ? AND start_s = 30",
                                       (self.one,)).fetchone()[0]
 
     def vector(self, print_id):
@@ -187,15 +188,16 @@ class SuggestTests(VoiceJobTestCase):
 
 
 class SpeechTests(VoiceJobTestCase):
-    """Spec section 2: 30 to 60 seconds of the speaker's speech with nobody else speaking."""
+    """20 to 60 seconds of the speaker's speech with nobody else speaking (30 at least before
+    2026-12-23)."""
 
     def setUp(self):
         super().setUp()
         self.switch(True)
 
-    def test_under_thirty_seconds_alone_gives_no_voiceprint_and_is_not_tried_again(self):
-        # 40 s of talk, 15 s of it over speaker 2: 25 s alone.
-        sid, (one, two) = self.labelled([[(0, 40)], [(25, 70)]], kept=True)
+    def test_under_twenty_seconds_alone_gives_no_voiceprint_and_is_not_tried_again(self):
+        # 40 s of talk, 25 s of it over speaker 2: 15 s alone.
+        sid, (one, two) = self.labelled([[(0, 40)], [(15, 70)]], kept=True)
         self.call("speakers.name", {"speaker_id": one, "name": "Person A"})
         self.assertEqual(self.run_steps(), 1)
         self.assertEqual(self.prints(), [])
@@ -206,10 +208,10 @@ class SpeechTests(VoiceJobTestCase):
         self.assertGreater(self.run_steps(), 0)
         self.assertEqual([p["source_speaker_id"] for p in self.prints()], [one])
 
-    def test_an_unnamed_voice_under_thirty_seconds_alone_gets_no_suggestion(self):
+    def test_an_unnamed_voice_under_twenty_seconds_alone_gets_no_suggestion(self):
         _first, (source,) = self.labelled([[(0, 40)]], kept=True)
         self.call("speakers.name", {"speaker_id": source, "name": "Person A"})
-        _sid, (short, _two) = self.labelled([[(0, 40)], [(15, 60)]], kept=True)   # 15 s alone
+        _sid, (short, _two) = self.labelled([[(0, 40)], [(15, 50)]], kept=True)   # 15 s and 10 s alone
         self.run_steps()
         self.assertEqual(self.suggestions(), [])
         self.assertEqual(self.embedder.vecs, 4)   # Person A's 40 s only: 10-second windows

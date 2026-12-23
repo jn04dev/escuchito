@@ -6,8 +6,11 @@ the talk-weighted, outlier-trimmed centroid of the person's voiceprints, no long
 best single one, which let one noisy voiceprint attract strangers); a person's score is
 the cosine similarity to that centroid. A suggestion is offered only when the best person
 scores at least ``constants.SUGGEST_MIN_SCORE`` (0.46) and beats the second-best person by
-at least ``constants.SUGGEST_MIN_MARGIN`` (0.38); with only one person, the margin test is
-passed. Both values are lane L11's, in ``constants``, read here and never copied. A pair
+at least ``constants.SUGGEST_MIN_MARGIN`` (0.38), or scores at least
+``constants.SUGGEST_HIGH_SCORE`` (0.70) and beats them by ``constants.SUGGEST_HIGH_MARGIN``
+(0.10). With only one person there is no lead to measure, so the score alone must be
+at least 0.70: until 2026-12-23 it was 0.46, and one named person was offered for strangers. The values are in ``constants``,
+read here and never copied. A pair
 the user answered **Not them** is never offered again, and the rule is not re-run without
 that person: a rejected best person still counts as the second best of any other. The
 stricter auto-match rule is ``auto_match``'s.
@@ -42,11 +45,15 @@ def similarity(a, b) -> float:
 def choose(match) -> Optional[tuple]:
     """``(person id, score)`` to suggest for a voice whose best person is ``match``
     (``profile.match``), or None."""
-    if match is None or match.score < constants.SUGGEST_MIN_SCORE:
+    if match is None:
         return None
-    if match.runner_up is not None and match.margin < constants.SUGGEST_MIN_MARGIN:
-        return None
-    return match.person_id, match.score
+    if match.runner_up is None:   # nobody to lead: the score alone must be high
+        return (match.person_id, match.score) if match.score >= constants.SUGGEST_HIGH_SCORE else None
+    for score, margin in ((constants.SUGGEST_MIN_SCORE, constants.SUGGEST_MIN_MARGIN),
+                          (constants.SUGGEST_HIGH_SCORE, constants.SUGGEST_HIGH_MARGIN)):
+        if match.score >= score and match.margin >= margin:
+            return match.person_id, match.score
+    return None
 
 
 def shown(conn, *, session_id: Optional[int] = None, speaker_ids=None) -> dict:

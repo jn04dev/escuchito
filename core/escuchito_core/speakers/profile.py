@@ -6,14 +6,18 @@ crosstalk, a speaker who said little) could pull a stranger's voice towards that
 A profile instead weighs every voiceprint and leaves out the ones that disagree with the
 rest:
 
+* **One a recording.** Voiceprints of the person from one recording (two speakers of it
+  named the same) are first made one, so no recording counts twice.
 * **Weight.** A voiceprint taken from a speaker with more talk in its recording counts
   more: ``min(1, max(PROFILE_WEIGHT_FLOOR, talk_s / PROFILE_WEIGHT_TALK_S))``. Measured on
   a real store, voiceprints of speakers with under 120 s of talk agreed less with the
-  rest of their person's. A voiceprint whose speaker row is gone counts fully.
+  rest of their person's. A voiceprint whose speaker row is gone counts fully. The talk is
+  the one stored with the voiceprint, else its speaker's now.
 * **Trim.** With ``PROFILE_TRIM_MIN_PRINTS`` or more, a voiceprint whose similarity to the
   weighted centroid of the person's *other* voiceprints is under ``PROFILE_TRIM_BELOW`` is
   left out of the centroid, unless fewer than ``PROFILE_KEEP_AT_LEAST`` would be left. It is
   never deleted: trimming is decided again from the stored rows every time.
+* **Size limit.** Of those kept, the newest ``PROFILE_MAX_RECORDINGS`` recordings count.
 * **Centroid.** The unit-length weighted mean of the voiceprints kept. A voice's score for
   the person is its cosine similarity to that centroid (``match``).
 
@@ -29,7 +33,7 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-from . import constants, suggest
+from . import constants, embed, suggest
 
 
 @dataclass(frozen=True)
@@ -45,7 +49,7 @@ class Stored:
 class Profile:
     person_id: int
     centroid: np.ndarray        # unit length
-    kept: tuple                 # the voiceprints in the centroid
+    kept: tuple                 # the voiceprints in the centroid, one a recording
     prints: int                 # every stored voiceprint of the person
     sessions: int               # distinct recordings the kept voiceprints come from
 
@@ -86,9 +90,33 @@ def _weighted_sum(prints: Sequence[Stored]) -> np.ndarray:
     return np.sum([weight(p.talk_s) * np.asarray(p.vector, np.float32) for p in prints], axis=0)
 
 
+def _by_recording(prints: Sequence[Stored]) -> list:
+    """``prints`` with those of one recording made one, weighed by their talk."""
+    groups: dict = {}
+    for i, p in enumerate(prints):
+        groups.setdefault(("print", i) if p.session_id is None else p.session_id, []).append(p)
+    out = []
+    for same in groups.values():
+        if len(same) > 1:
+            talks = [p.talk_s for p in same if p.talk_s is not None]
+            same = [Stored(_unit(_weighted_sum(same)), same[0].session_id, sum(talks) if talks else None)]
+        out.append(same[0])
+    return out
+
+
+def _newest(prints: Sequence[Stored]) -> list:
+    """The voiceprints of the newest ``PROFILE_MAX_RECORDINGS`` recordings, in their order."""
+    if len(prints) <= constants.PROFILE_MAX_RECORDINGS:
+        return list(prints)
+    order = sorted(range(len(prints)), key=lambda i: (prints[i].session_id or 0, i))
+    return [prints[i] for i in sorted(order[-constants.PROFILE_MAX_RECORDINGS:])]
+
+
 def build(person_id: int, prints: Sequence[Stored]) -> Optional[Profile]:
-    """The profile of ``person_id`` from its stored voiceprints; None without any."""
-    prints = list(prints)
+    """The profile of ``person_id`` from its stored voiceprints; None without any that can
+    be compared (``embed.usable``)."""
+    count = len(prints)
+    prints = _by_recording([p for p in prints if embed.usable(p.vector)])
     if not prints:
         return None
     kept = prints
@@ -99,23 +127,28 @@ def build(person_id: int, prints: Sequence[Stored]) -> Optional[Profile]:
                  >= constants.PROFILE_TRIM_BELOW]
         if len(agree) >= constants.PROFILE_KEEP_AT_LEAST:
             kept = agree
+    kept = _newest(kept)
     sessions = len({p.session_id for p in kept if p.session_id is not None})
-    return Profile(person_id, _unit(_weighted_sum(kept)), tuple(kept), len(prints), sessions)
+    return Profile(person_id, _unit(_weighted_sum(kept)), tuple(kept), count, sessions)
 
 
 def load(conn, model: str) -> dict:
     """``{person id: Profile}`` from the stored voiceprints of ``model``."""
     by: dict = {}
     for pid, blob, session_id, talk_s in conn.execute(
-            "SELECT v.person_id, v.vector, v.source_session_id, k.talk_s FROM voiceprints v "
+            "SELECT v.person_id, v.vector, v.source_session_id, COALESCE(v.talk_s, k.talk_s) FROM voiceprints v "
             "LEFT JOIN speakers k ON k.id = v.source_speaker_id WHERE v.model = ? ORDER BY v.id", (model,)):
         by.setdefault(int(pid), []).append(Stored(np.frombuffer(blob, dtype="<f4"), session_id, talk_s))
-    return {pid: build(pid, prints) for pid, prints in by.items()}
+    built = {pid: build(pid, prints) for pid, prints in by.items()}
+    return {pid: p for pid, p in built.items() if p is not None}
 
 
 def match(vector, profiles: dict) -> Optional[Match]:
-    """The best person for a voice with voiceprint ``vector``, or None with no profiles.
+    """The best person for a voice with voiceprint ``vector``, or None with no profiles or
+    a vector that cannot be compared.
     Ties go to the lower person id, so the answer never depends on the order of a dict."""
+    if not embed.usable(vector):
+        return None
     scored = sorted(((suggest.similarity(vector, p.centroid), pid) for pid, p in profiles.items() if p is not None),
                     key=lambda sp: (-sp[0], sp[1]))
     if not scored:

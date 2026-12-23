@@ -34,7 +34,7 @@ export function mountModels(host, ctx) {
   const ended = new Map();
   let alive = true;
 
-  const kind = model => (model.kind === 'speech' ? t('kindSpeech') : model.kind === 'segmentation' ? t('kindSegmentation') : t('kindVoiceprint'));
+  const kind = model => (model.kind === 'speech' ? t('kindSpeech') : model.kind === 'diarization' ? t('kindDiarization') : model.kind === 'segmentation' ? t('kindSegmentation') : t('kindVoiceprint'));
 
   function stateLine(model) {
     const job = jobs.get(model.id);

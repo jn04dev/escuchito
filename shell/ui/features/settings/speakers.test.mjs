@@ -79,6 +79,25 @@ test('People lists each person with their recordings and saved voices (SPK-8)', 
   assert.match(words(person(doc, 'Ana Prueba')), /recording/);
 });
 
+test('People says how well each voice is known while names are suggested, and nothing otherwise', async () => {
+  const levels = { 'Ana Prueba': 1, 'Leo Ejemplo': 4, 'Mara Muestra': 12, 'Teo Ensayo': 0 };
+  const wrap = inner => ({ ...inner, call: async (method, params) => {
+    const answer = await inner.call(method, params);
+    if (method !== 'people.list') return answer;
+    return { people: answer.people.map(p => {
+      const n = levels[p.name];
+      return { ...p, voiceprints: n, maturity: n >= 10 ? 'mature' : n >= 3 ? 'growing' : n ? 'new' : null, profile_recordings: n || null };
+    }) };
+  } });
+  const { doc } = await open({ wrap });
+  assert.match(words(person(doc, 'Ana Prueba')), /New voice: named by itself from 3 recordings/);
+  assert.match(words(person(doc, 'Leo Ejemplo')), /Growing voice: 4 recordings, mature at 10/);
+  assert.match(words(person(doc, 'Mara Muestra')), /Mature voice: 12 recordings/);
+  assert.equal(person(doc, 'Teo Ensayo').querySelector('[data-maturity]'), null);
+  const off = await open({ core: { settings: { suggest_names: false } } });
+  assert.equal(off.doc.querySelector('[data-maturity]'), null);
+});
+
 test('Rename asks for the new name and renames the person; a name taken is refused in the sheet (SPK-8)', async () => {
   const { doc, core, settle } = await open();
   person(doc, 'Leo Ejemplo').querySelector('[data-action="person-rename"]').click();

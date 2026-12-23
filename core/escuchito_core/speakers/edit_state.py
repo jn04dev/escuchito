@@ -1,13 +1,13 @@
 """A recording's speaker state, as an edit changes it and Undo writes it back (SPK-7, SPK-16).
 
 ``snapshot`` copies the state before an edit: the recording's speakers' names, merges,
-talk and dismissals, its turns, its speakers' suggestions and the voiceprint step's
-progress marks for them. ``restore`` writes such a copy back (Undo). ``settle`` does what
+talk and dismissals, its turns, its speakers' suggestions, the voiceprints taken from
+them and kept for them (``heard``) and the voiceprint step's progress marks for them. ``restore`` writes such a copy back (Undo). ``settle`` does what
 follows from an edit, from the state before and after it (``edits`` describes the rules).
 """
 from __future__ import annotations
 
-from . import auto_match, stale_clips, voiceprints
+from . import auto_match, heard, stale_clips, voiceprints
 
 
 def snapshot(conn, session_id: int) -> dict:
@@ -26,10 +26,15 @@ def snapshot(conn, session_id: int) -> dict:
             (session_id,))],
         "marks": voiceprints.marks(conn, ids),
         "withdrawn": stale_clips.withdrawn(conn, ids),
+        "prints": voiceprints.taken_rows(conn, ids),
+        "heard": heard.rows(conn, session_id),
     }
 
 
-def restore(conn, session_id: int, snap: dict) -> None:
+def restore(conn, session_id: int, snap: dict) -> int:
+    """Write ``snap`` back. The voiceprints of the recording are then the ones it had: one
+    the worker's step took since goes (the number of these is returned), and as the marks
+    are the old ones too, the step takes again whatever is still due."""
     conn.executemany("UPDATE speakers SET person_id = ?, merged_into = ?, talk_s = ?, dismissed = ?, clip_path = ?, "
                      "clip_at_s = ? WHERE id = ?",
                      [(s["person_id"], s["merged_into"], s["talk_s"], s["dismissed"], s["clip_path"], s["clip_at_s"],
@@ -43,6 +48,12 @@ def restore(conn, session_id: int, snap: dict) -> None:
                      "VALUES (?, ?, ?, ?, ?)", snap["suggestions"])
     voiceprints.set_marks(conn, ids, snap["marks"])
     stale_clips.set_withdrawn(conn, ids, snap["withdrawn"])
+    had = {r["id"] for r in snap["prints"]}
+    since = sum(r["id"] not in had for r in voiceprints.taken_rows(conn, ids))
+    voiceprints.drop_from(conn, ids)
+    voiceprints.restore(conn, snap["prints"])
+    heard.restore(conn, snap["heard"])
+    return since
 
 
 def turns_by_speaker(snap: dict) -> dict:
@@ -52,13 +63,16 @@ def turns_by_speaker(snap: dict) -> dict:
     return {k: sorted(v) for k, v in out.items()}
 
 
-def settle(conn, before: dict, after: dict) -> list:
+def settle(conn, before: dict, after: dict) -> int:
     """What follows from an edit, from the state before and after it: voiceprints of a
-    speaker whose name was removed or changed, or that a move took turns from, go
-    (returned, for Undo); a speaker whose turns changed has its talk measured again, and its
+    speaker whose name was removed or changed, or that a move took turns from, go (how many
+    is returned; ``before`` holds them for Undo); those of speakers merged into another
+    become its one voiceprint (``voiceprints.rehome``); the voiceprint kept for a voice
+    (``heard``) goes with its turns or its dismissal; a speaker whose turns changed has its talk measured again, and its
     clip withdrawn if the edit made it stale (``stale_clips``; not a merged one's); every
     speaker that changed has its offered suggestions removed and its progress mark cleared;
-    an auto-matched name removed or changed makes that pair's suggestion ``rejected``."""
+    an auto-matched name removed or changed makes that pair's suggestion ``rejected``. A
+    speaker that takes its name from an auto-matched one merged into it is auto-matched."""
     renamed = [k for k, s in before["speakers"].items()
                if s["person_id"] is not None and after["speakers"][k]["person_id"] != s["person_id"]]
     turns_before, turns_after = turns_by_speaker(before), turns_by_speaker(after)
@@ -81,13 +95,42 @@ def settle(conn, before: dict, after: dict) -> list:
                       if auto_match.is_auto(before["marks"].get(k), before["speakers"][k]["person_id"])
                       and after["speakers"][k]["person_id"] == before["speakers"][k]["person_id"]
                       and after["speakers"][k]["merged_into"] is None}
+        merged = {k: s["merged_into"] for k, s in after["speakers"].items()
+                  if s["merged_into"] is not None and before["speakers"][k]["merged_into"] is None}
+        still_auto.update(_auto_after_merge(conn, before, after, merged, still_auto))
         voiceprints.set_marks(conn, changed, still_auto)
+        for into in set(merged.values()):
+            voiceprints.rehome(conn, [k for k, r in merged.items() if r == into and k not in renamed], into)
+    heard.drop(conn, [*moved, *(k for k, s in after["speakers"].items()
+                                if s["dismissed"] and not before["speakers"][k]["dismissed"])])
     # An auto-matched name the user removed or changed is that pair's "Not them" (v1.3):
     # the step never puts it back on the speaker (``auto_match``).
     undone = [k for k in renamed if auto_match.is_auto(before["marks"].get(k), before["speakers"][k]["person_id"])]
     conn.executemany("UPDATE speaker_suggestions SET state = 'rejected' WHERE speaker_id = ? AND person_id = ?",
                      [(k, before["speakers"][k]["person_id"]) for k in undone])
     return voiceprints.drop_from(conn, renamed + lost)
+
+
+def _auto_after_merge(conn, before: dict, after: dict, merged: dict, still_auto: dict) -> dict:
+    """The marks of the speakers others were ``merged`` into, where the merge decides them:
+    one with no name of its own that takes an auto-matched name is auto-matched too, so the
+    name still feeds no voiceprint until the user keeps it; an auto-matched one that a
+    speaker the user named the same is merged into is confirmed by that."""
+    marks: dict = {}
+    for k, into in merged.items():
+        person = before["speakers"][k]["person_id"]
+        if person is None or after["speakers"][into]["person_id"] != person:
+            continue
+        auto = auto_match.is_auto(before["marks"].get(k), person)
+        if auto and before["speakers"][into]["person_id"] is None:
+            marks[into] = before["marks"][k]
+            conn.execute("INSERT INTO speaker_suggestions(speaker_id, person_id, score, state, created_at) "
+                         "SELECT ?, person_id, score, state, created_at FROM speaker_suggestions "
+                         "WHERE speaker_id = ? AND person_id = ? ON CONFLICT(speaker_id, person_id) "
+                         "DO UPDATE SET state = excluded.state, score = excluded.score", (into, k, person))
+        elif not auto:
+            still_auto.pop(into, None)
+    return marks
 
 
 def talk(turns: list) -> float:

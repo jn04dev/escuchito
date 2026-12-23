@@ -24,7 +24,7 @@ from contextlib import closing
 from datetime import datetime
 
 from ..library import change_mark
-from . import edits, people, voiceprints
+from . import constants, edits, people, profile, voiceprints
 from .people import Refused
 
 
@@ -43,7 +43,9 @@ def handlers(ctx) -> dict:
 
     def listing(params):
         with closing(ctx.conn()) as conn:
-            return {"people": people.listing(conn)}
+            # With the switch off no two voices are compared (SPK-9), so no profile is built.
+            on = bool(getattr(ctx.settings(), "suggest_names", False))
+            return {"people": people.listing(conn, profile.load(conn, constants.VOICEPRINT_MODEL_ID) if on else None)}
 
     def rename(params):
         p = _params(params)

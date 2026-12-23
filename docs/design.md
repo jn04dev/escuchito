@@ -29,9 +29,9 @@ Every valid change saves immediately with inline feedback (`Saving`, `Saved`, or
 
 1. **General:** App language (English / Spanish) and Appearance (System / Light / Dark).
 2. **Day parts:** Configurable start times for Morning, Afternoon, Evening, and Night, live range preview, validation, and Reset to defaults (`04:00`, `12:00`, `17:00`, `22:00`).
-3. **Transcription:** Model catalogue status (Parakeet Ultra Q8_0, pyannote segmentation 3.0, 3D-Speaker CAM++), install location (app folder or shared read-only `HF_HUB_CACHE`), user-triggered download sheet showing each model's licence notice (and CAM++ Apache text), progress bar, and Cancel. No model picker.
+3. **Transcription:** Model catalogue status (Parakeet Ultra Q8_0, Nemotron 3 Diarization Q8_0, pyannote segmentation 3.0, 3D-Speaker CAM++), install location (app folder or shared read-only `HF_HUB_CACHE`), user-triggered download sheet showing each model's licence notice (and CAM++ Apache text), progress bar, and Cancel. No model picker.
 4. **Audio:** Kept audio retention (`30`, `90`, `365` days, or `Forever`), free-space warning floor (`disk_free_floor_gb`), storage usage breakdown (with pre-1.0.0 kept audio shown separately), and confirmed removal of obsolete 0.2.10 MLX models.
-5. **Speakers:** "Suggest names for voices I have named" toggle (off by default), speaker clustering threshold slider (`0.70` to `1.10`, default `0.80`) with Reset, People management (rename, delete with confirm), and "Delete all saved voices" with confirm.
+5. **Speakers:** "Suggest names for voices I have named" toggle (off by default), speaker clustering threshold slider for the backup speaker model (`0.70` to `1.10`, default `0.80`) with Reset, People management (rename, delete with confirm, and while names are suggested how well each voice is known: new, growing or mature), and "Delete all saved voices" with confirm.
 6. **Pendant:** Embedded pendant controls (standby switch, paired pendant details, Check pendant, Empty pendant, rename, pair/replace, and Other devices recognition panel).
 7. **Files:** Export folder picker (`transcripts_dir`), watched folders list, and Days before Mac Trash (`deleted_retention_days`).
 8. **Licences:** Reads bundled `shell/ui/third_party/licences/index.json` via `'self'` in `connect-src` and displays every shipped component's licence and full ONNX Runtime notices.

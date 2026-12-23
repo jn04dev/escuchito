@@ -18,12 +18,11 @@ until the next edit or until it closes (SPK-7). Another app's Undo ends with its
 VOICEPRINTS (SPK-16, C2b). A speaker whose name an edit removes or changes loses the
 voiceprints taken from it; merging a named speaker into one with another name changes
 its name. So does a named speaker a move takes turns from: its voiceprint may hold that
-speech, and the worker's step takes a new one from what remains. The removed rows are
-held in the Undo copy, and Undo puts them back, so a removed voiceprint is kept, in
-memory only, until Undo is no longer possible. An undo
-that itself removes or changes a name removes the voiceprints taken under that name for
-good, as any change of name does; one that takes turns back from a speaker removes the
-voiceprints the worker took from that speaker since the edit, made from those turns.
+speech, and the worker's step takes a new one from what remains. A speaker others are merged
+into has one voiceprint for them all, and the step takes a new one from all their speech.
+The recording's voiceprints are in the Undo copy, and Undo makes them what they were: a
+removed one is kept, in memory only, until Undo is no longer possible, and one the
+worker took since the edit goes.
 
 CLIPS (SPK-5, ruling ADV1-R). An edit that leaves a speaker's clip stale withdraws it,
 and Undo restores it with the rest (``stale_clips``). The worker cuts a fresh one under
@@ -94,9 +93,7 @@ class _Undo:
     session_id: int
     kind: str
     before: dict
-    held: list                 # voiceprint rows the edit removed (SPK-16)
     created: list = field(default_factory=list)   # people the edit made
-    last_print: int = 0        # the newest voiceprint row when the edit was made
     token: str = ""            # its record in the store (``stale_clips.hold``)
 
 
@@ -118,15 +115,15 @@ class Editor:
             check_open(conn, sid)
             before = edit_state.snapshot(conn, sid)
             result, created = change(conn, sp)
-            held = edit_state.settle(conn, before, edit_state.snapshot(conn, sid))
-            last, token = voiceprints.last_id(conn), secrets.token_hex(8)
+            gone = edit_state.settle(conn, before, edit_state.snapshot(conn, sid))
+            token = secrets.token_hex(8)
             stale_clips.hold(conn, token, sid, {Path(s["clip_path"]).name for s in before["speakers"].values()
                                                 if s["clip_path"]})
             change_mark.bump(conn)
         with self._lock:
-            self._undo = _Undo(sid, kind, before, held, created, last, token)
+            self._undo = _Undo(sid, kind, before, created, token)
         log.info("speakers: recording %s: %s (speaker %s); %d voiceprint(s) held for Undo",
-                 sid, kind, sp["id"], len(held))
+                 sid, kind, sp["id"], gone)
         return {"session_id": sid, "speaker_id": sp["id"], "undo": kind, **result}
 
     def _set_person(self, conn, sp: dict, person_id) -> None:
@@ -289,23 +286,10 @@ class Editor:
             now = edit_state.snapshot(conn, session_id)
             if set(now["speakers"]) != set(u.before["speakers"]):
                 raise Refused(f"recording {session_id} changed since the edit; nothing to undo")
-            wanted = {s["person_id"] for s in u.before["speakers"].values()} | {r["person_id"] for r in u.held}
+            wanted = {s["person_id"] for s in u.before["speakers"].values()} | {r["person_id"] for r in u.before["prints"]}
             if any(pid is not None and not people.exists(conn, pid) for pid in wanted):
                 raise Refused(f"a person of recording {session_id} was deleted since the edit; nothing to undo")
-            renamed = [k for k, s in now["speakers"].items()
-                       if s["person_id"] is not None and u.before["speakers"][k]["person_id"] != s["person_id"]]
-            turns_now, turns_then = edit_state.turns_by_speaker(now), edit_state.turns_by_speaker(u.before)
-            reshaped = [k for k in now["speakers"] if turns_now[k] != turns_then[k]]
-            # A speaker this Undo makes auto-matched again (the Undo of a Keep, say) gives back
-            # any voiceprint the step took from it since: auto-matched voices feed none (v1.3).
-            auto_again = [k for k in now["speakers"] if k not in renamed and auto_match.is_auto(
-                u.before["marks"].get(k), u.before["speakers"][k]["person_id"])]
-            gone = (voiceprints.drop_from(conn, renamed)
-                    + voiceprints.drop_from(conn, reshaped, after_id=u.last_print)
-                    + voiceprints.drop_from(conn, [k for k in auto_again if k not in reshaped],
-                                            after_id=u.last_print))
-            edit_state.restore(conn, session_id, u.before)
-            voiceprints.restore(conn, u.held)
+            gone = edit_state.restore(conn, session_id, u.before)
             for pid in u.created:
                 people.delete_if_unused(conn, pid)
             stale_clips.release(conn, only=u.token)
@@ -313,8 +297,8 @@ class Editor:
         with self._lock:
             if self._undo is u:
                 self._undo = None
-        log.info("speakers: recording %s: %s undone; %d voiceprint(s) back, %d removed",
-                 session_id, u.kind, len(u.held), len(gone))
+        log.info("speakers: recording %s: %s undone; %d voiceprint(s), %d taken since removed",
+                 session_id, u.kind, len(u.before["prints"]), gone)
         return {"session_id": session_id, "undone": u.kind}
 
     @contextmanager

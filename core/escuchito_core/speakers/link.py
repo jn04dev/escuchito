@@ -15,6 +15,9 @@ piece. This module joins them, piece by piece, in recording order:
    speaker otherwise. A linked speaker's voiceprint is the mean of its pieces, weighted
    by speech time. A group with no voiceprint never links and is a speaker of its own.
 
+The two limits are the ones of the model that labelled the piece (``PieceSpeaker.main``):
+Nemotron 3's are ``LABELLER_MERGE_SIMILARITY`` and ``LABELLER_LINK_SIMILARITY``.
+
 The method and its order are #17's ``link_repair`` (``build/research/speaker/
 spk_round2.py``) at L = 0.5, N = 5 with merging; ``test_speakers_link`` checks the two
 against each other. The voiceprints here are working data: nothing in this module is
@@ -41,6 +44,7 @@ class PieceSpeaker:
     speaker: Hashable
     turns: tuple
     vector: Optional[np.ndarray] = None
+    main: bool = False   # the main labeller (Nemotron 3) labelled the piece, not the pipeline
 
     @property
     def key(self) -> Key:
@@ -108,7 +112,7 @@ def _groups(row: Sequence[PieceSpeaker], talk: dict, owner: dict) -> dict:
     return groups
 
 
-def _merge(groups: dict, talk: dict) -> None:
+def _merge(groups: dict, talk: dict, alike: float) -> None:
     """Step 4, in place: merge the most similar pair while it is alike enough."""
     while True:
         keys = [k for k, g in groups.items() if g.vector is not None]
@@ -116,7 +120,7 @@ def _merge(groups: dict, talk: dict) -> None:
         for i, a in enumerate(keys):
             for b in keys[i + 1:]:
                 sim = float(groups[a].vector @ groups[b].vector)
-                if sim >= constants.MERGE_SIMILARITY and (best is None or sim > best[0]):
+                if sim >= alike and (best is None or sim > best[0]):
                     best = (sim, a, b)
         if best is None:
             return
@@ -139,7 +143,9 @@ def link_pieces(pieces: Sequence[Sequence[PieceSpeaker]]) -> dict:
     for row in pieces:
         talk = {p.key: p.talk_s for p in row}
         groups = _groups(row, talk, _fold(row, talk))
-        _merge(groups, talk)
+        main = any(p.main for p in row)
+        _merge(groups, talk, constants.LABELLER_MERGE_SIMILARITY if main else constants.MERGE_SIMILARITY)
+        same = constants.LABELLER_LINK_SIMILARITY if main else constants.LINK_SIMILARITY
         weight = {k: sum(talk[m.key] for m in g.members) for k, g in groups.items()}
         pairs = sorted(((float(g.vector @ _unit(total)), k, i)
                         for k, g in groups.items() if g.vector is not None
@@ -148,7 +154,7 @@ def link_pieces(pieces: Sequence[Sequence[PieceSpeaker]]) -> dict:
         linked: dict = {}
         taken: set = set()
         for sim, k, i in pairs:
-            if sim < constants.LINK_SIMILARITY or k in linked or i in taken:
+            if sim < same or k in linked or i in taken:
                 continue
             linked[k] = i
             taken.add(i)

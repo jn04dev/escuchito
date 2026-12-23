@@ -103,7 +103,7 @@ def requeue_failed(conn, session_id) -> dict:
         edits.check_open(conn, session_id)
         if store.has_speakers(conn, session_id):
             raise Refused(f"recording {session_id} already has speakers; they are not replaced")
-        if conn.execute("SELECT 1 FROM segments WHERE session_id = ? AND status = 'transcribed' "
+        if conn.execute("SELECT 1 FROM segments WHERE session_id = ? AND +status = 'transcribed' "
                         "AND kept_audio_state = 'failed' LIMIT 1", (session_id,)).fetchone():
             raise Refused(f"the audio of recording {session_id} could not be kept (AUD-2); "
                           f"a speaker retry cannot help")

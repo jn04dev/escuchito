@@ -27,9 +27,11 @@ The reconciler's third step (LIB-9). One call does one unit of work:
   threshold, so the speech model is never loaded during it: decode the kept audio
   (SPK-15), label each 600-second piece by itself (step 1), take each piece speaker's
   voiceprint (step 2), fold, merge and link (steps 3 to 5), number the speakers (SPK-2),
-  write a clip for each (SPK-5) and store the result. After each piece it calls
-  ``ctx.between_units()`` (no transaction is open then); on ``ctx.stop`` it puts the job
-  back to ``pending`` and returns, so a clean stop is never counted as a crash.
+  write a clip for each (SPK-5), take each one's own voiceprint while the audio and the
+  model are there (``_voices``; only with ``suggest_names`` on) and store the result. After
+  each piece it calls ``ctx.between_units()`` (no transaction is open then); on
+  ``ctx.stop`` it puts the job back to ``pending`` and returns, so a clean stop is never
+  counted as a crash.
 
 A failure marks the recording ``failed`` ("Speakers unavailable", with a retry) and never
 touches its transcript (NFR-6). The decoded audio and the clips' working files live in
@@ -41,12 +43,13 @@ drain loads the speech model.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import shutil
 from pathlib import Path
 
 from ..settings import load_settings
-from . import clips, constants, diarize, embed, link, store
+from . import clips, constants, diarize, embed, link, store, voiceprints
 
 log = logging.getLogger(__name__)
 
@@ -226,12 +229,11 @@ def _run(ctx, session_id: int, work: Path, threshold: float) -> None:
         # check above holds the queue until the worker restarts (ruling R34-3).
         _end(conn, session_id, store.requeue)
         return
-    audio = diarize.SessionAudio.decode(store.segments(conn, session_id), work)
+    segments = store.segments(conn, session_id)
+    audio = diarize.SessionAudio.decode(segments, work)
     pieces = []
     for offset, pcm in audio.pieces(constants.PIECE_S):
-        turns = [(s + offset, e + offset, k) for s, e, k in MODELS.diarize(pcm)]
-        prints = embed.piece_voiceprints(pcm, offset, turns, MODELS)
-        pieces.append(_piece(len(pieces), turns, prints))
+        pieces.append(_label_piece(len(pieces), pcm, offset))
         del pcm
         ctx.between_units()
         if ctx.stop.is_set():
@@ -247,7 +249,8 @@ def _run(ctx, session_id: int, work: Path, threshold: float) -> None:
         final = clips.write(audio, start, seconds, paths, clips.clip_name(session_id, label), work)
         labelled.append(store.Labelled(label, sum(e - s for s, e in turns), turns, str(final),
                                        audio.to_session(start, start + seconds)[0][0]))
-    if store.save(conn, session_id, labelled, now=ctx.clock().isoformat()):
+    labelled = _voices(ctx, session_id, audio, segments, labelled)
+    if store.save(conn, session_id, labelled, now=ctx.clock().isoformat(), voices_on=lambda: _suggesting(paths)):
         log.info("speakers: recording %s labelled at threshold %s: %d speakers, %d pieces",
                  session_id, threshold, len(labelled), len(pieces))
     else:
@@ -256,12 +259,66 @@ def _run(ctx, session_id: int, work: Path, threshold: float) -> None:
         log.info("speakers: recording %s changed while it was labelled; not stored", session_id)
 
 
-def _piece(index: int, turns: list, prints: dict) -> list:
-    """The piece's speakers for ``link``, each with its turns and its voiceprint."""
+def _suggesting(paths) -> bool:
+    """Whether ``suggest_names`` is on now; a file that does not read counts as off (SPK-9)."""
+    try:
+        return load_settings(paths.home).suggest_names is True
+    except Exception:  # noqa: BLE001 - the labels do not depend on it
+        return False
+
+
+def _voices(ctx, session_id: int, audio, segments: list, labelled: list) -> list:
+    """``labelled``, each speaker with enough solo speech given its own voiceprint, as the
+    voiceprint step would make it later from the same audio (``voice_job``): made now, it
+    needs no second decoding. Nothing while suggestions are off. A speaker left without one
+    (a stop, a failure) is heard by that step."""
+    if not _suggesting(ctx.paths):
+        return labelled
+    turns = [(s, e, sp.label) for sp in labelled for s, e in sp.turns]
+    out = list(labelled)
+    try:
+        for i, sp in enumerate(labelled):
+            chosen, seconds = voiceprints.plan(turns, segments, sp.label)
+            if seconds >= constants.STORED_VOICEPRINT_MIN_S:
+                out[i] = dataclasses.replace(sp, voice=embed.from_parts(
+                    audio.speech(chosen), MODELS, min_s=constants.STORED_VOICEPRINT_MIN_S))
+            ctx.between_units()
+            if ctx.stop.is_set():
+                break
+    except Exception:  # noqa: BLE001 - never the labels' fault
+        log.exception("speakers: the voices of recording %s were not kept; they are heard later", session_id)
+    return out
+
+
+def _label_piece(index: int, pcm, offset: float) -> list:
+    """Steps 1 and 2 for one piece. Where the labeller has no speaker number left, the
+    pipeline labels the piece too, and is used if it finds more people in it."""
+    def speakers(turns: list, main: bool) -> list:
+        placed = [(s + offset, e + offset, k) for s, e, k in turns]
+        return _piece(index, placed, embed.piece_voiceprints(pcm, offset, placed, MODELS), main)
+
+    turns = MODELS.diarize(pcm)
+    piece = speakers(turns, MODELS.main)
+    more = MODELS.crowd(pcm, turns)
+    if more is not None:
+        other = speakers(more, False)
+        if _people(other) > _people(piece):
+            return other
+    return piece
+
+
+def _people(piece: list) -> int:
+    """How many speakers the repair leaves of one piece (steps 3 and 4)."""
+    return len(set(link.link_pieces([piece]).values()))
+
+
+def _piece(index: int, turns: list, prints: dict, main: bool) -> list:
+    """The piece's speakers for ``link``, each with its turns and its voiceprint; ``main``:
+    Nemotron 3 labelled it."""
     by_speaker: dict = {}
     for s, e, k in turns:
         by_speaker.setdefault(k, []).append((s, e))
-    return [link.PieceSpeaker(index, k, tuple(spans), prints[k].vector if k in prints else None)
+    return [link.PieceSpeaker(index, k, tuple(spans), prints[k].vector if k in prints else None, main)
             for k, spans in sorted(by_speaker.items())]
 
 

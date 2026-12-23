@@ -31,13 +31,16 @@ class Spk14ValuesTests(unittest.TestCase):
         self.assertEqual(c.FOLD_UNDER_S, 5.0)        # fold a speaker with under 5 s
         self.assertEqual(c.MERGE_SIMILARITY, 0.5)    # merge at 0.5
         self.assertEqual(c.LINK_SIMILARITY, 0.5)     # link at 0.5
+        self.assertEqual((c.LABELLER_MERGE_SIMILARITY, c.LABELLER_LINK_SIMILARITY), (0.80, 0.60))
 
 
 class SuggestionAndBoundaryTests(unittest.TestCase):
     def test_the_suggestion_rule(self):
         self.assertEqual(c.SUGGEST_MIN_SCORE, 0.46)
         self.assertEqual(c.SUGGEST_MIN_MARGIN, 0.38)
-        self.assertEqual(c.STORED_VOICEPRINT_MIN_S, 30.0)   # 30 to 60 seconds of solo speech
+        self.assertEqual((c.SUGGEST_HIGH_SCORE, c.SUGGEST_HIGH_MARGIN), (0.70, 0.10))
+        self.assertEqual(c.STORED_VOICEPRINT_MIN_S, 20.0)   # 20 to 60 seconds of solo speech
+        self.assertEqual(c.WINDOW_AGREE_BELOW, 0.60)
         self.assertEqual(c.STORED_VOICEPRINT_MAX_S, 60.0)
 
     def test_who_gets_speakers_and_the_queue(self):

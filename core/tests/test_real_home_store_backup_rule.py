@@ -16,6 +16,7 @@ folders: no test here names or reads a real path.
 import os
 import shutil
 import sqlite3
+from unittest import mock
 
 from escuchito_core import real_home_guard as guard
 from escuchito_core.db import migrations
@@ -69,12 +70,17 @@ class StoreNeverBackedUpTest(StoreBesideABackupLinkCase):
         self.assertOpens(migrations.SCHEMA_VERSION)
 
     def test_a_version_6_store_opens(self):
-        self.stamp(6)
-        self.assertOpens(6)
+        # A real one, made with no link beside it: version 7's step changes version 6's tables.
+        self.store.unlink()
+        (self.home / "backups").unlink()
+        with mock.patch.object(migrations, "SCHEMA_VERSION", 6):
+            migrations.open_db(self.store).close()
+        self.link("backups", self.default_home / "backups")
+        self.assertOpens(migrations.SCHEMA_VERSION)
 
-    def test_a_version_7_store_opens_untouched(self):
-        self.stamp(7)
-        self.assertOpens(7)
+    def test_a_newer_store_opens_untouched(self):
+        self.stamp(migrations.SCHEMA_VERSION + 1)
+        self.assertOpens(migrations.SCHEMA_VERSION + 1)
 
 
 class NoStoreBesideASideFileTest(StoreBesideABackupLinkCase):

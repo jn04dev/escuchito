@@ -78,7 +78,7 @@ class B3SyncTests(BackupGateCase):
             self.assertTrue(self.final.is_dir(), "the name appeared before the sync")
             self.assertRaises(OSError, self.migrate)
             self.assertEqual(self.version(), 5)
-        self.assertEqual(self.migrate(), 6)
+        self.assertEqual(self.migrate(), migrations.SCHEMA_VERSION)
         self.assertBackupIsTheVersion5Store(self.final)
 
     def test_b3_a_failed_sync_of_the_backups_folder_is_not_accepted_on_a_retry(self):
@@ -95,7 +95,7 @@ class B3SyncTests(BackupGateCase):
         with self.sync_failing_at(self.home):
             self.assertRaises(OSError, self.migrate)
         self.assertEqual(self.version(), 5)
-        self.assertEqual(self.migrate(), 6)
+        self.assertEqual(self.migrate(), migrations.SCHEMA_VERSION)
 
     def test_b3_an_existing_folder_is_synced_before_it_is_accepted(self):
         self.valid_backup(self.final)
@@ -103,7 +103,7 @@ class B3SyncTests(BackupGateCase):
         with self.sync_failing_at(self.final.parent):
             self.assertRaises(OSError, self.migrate)
         self.assertEqual(self.version(), 5)
-        self.assertEqual(self.migrate(), 6)
+        self.assertEqual(self.migrate(), migrations.SCHEMA_VERSION)
         self.assertEqual(entry_state(self.final), kept)
 
 

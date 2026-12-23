@@ -23,7 +23,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from .. import review
 from ..asr import attempts
@@ -31,8 +31,9 @@ from ..audio_store import states as kept_audio
 from ..db.tx import immediate_transaction
 from ..library import change_mark
 from ..pipeline.transcript_render import Seg, rebase
-from . import constants
+from . import constants, heard
 from .diarize import SegmentAudio
+from .embed import Voiceprint
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ class Labelled:
     turns: list
     clip_path: str
     clip_at_s: float
+    voice: Optional[Voiceprint] = None   # its own voiceprint, to be kept (``heard``)
 
 
 def _set(conn, session_id: int, status: str, *, when: str) -> bool:
@@ -81,7 +83,7 @@ def decide(conn) -> int:
     for (sid,) in conn.execute("SELECT id FROM sessions WHERE status = 'published' "
                                "AND speakers_status IS NULL ORDER BY id").fetchall():
         rows = conn.execute("SELECT kept_audio_state, asr_segments FROM segments "
-                            "WHERE session_id = ? AND status = 'transcribed'", (sid,)).fetchall()
+                            "WHERE session_id = ? AND +status = 'transcribed'", (sid,)).fetchall()
         states = {r[0] for r in rows}
         if not rows:
             status = "none"
@@ -115,7 +117,7 @@ def next_pending(conn) -> Optional[int]:
     waiting for its audio to be kept (``NotKeptYet``), or None."""
     for (sid,) in conn.execute(
             "SELECT id FROM sessions s WHERE speakers_status = 'pending' AND NOT EXISTS (SELECT 1 "
-            "FROM segments g WHERE g.session_id = s.id AND g.status = 'transcribed' AND "
+            "FROM segments g WHERE g.session_id = s.id AND +g.status = 'transcribed' AND "
             "g.kept_audio_state IS NULL) ORDER BY id"):
         if not deleted(conn, sid):
             return int(sid)
@@ -201,18 +203,20 @@ def has_speakers(conn, session_id: int) -> bool:
                         (int(session_id),)).fetchone() is not None
 
 
-def save(conn, session_id: int, speakers: list, *, now: str) -> bool:
+def save(conn, session_id: int, speakers: list, *, now: str, voices_on: Callable = lambda: False) -> bool:
     """Record the job's speakers and turns and mark the recording ``ready``, in one
     transaction. False, with nothing written, when the job no longer holds the recording
     or the recording went to Deleted or the Trash meanwhile (the Trash planned its files
     without these clips). Raises when the recording already has speakers: a job never
-    replaces rows the user may have edited."""
+    replaces rows the user may have edited. The speakers' voiceprints are kept only if
+    ``voices_on`` says so, asked with the write lock held (SPK-9)."""
     with immediate_transaction(conn):
         row = conn.execute("SELECT speakers_status FROM sessions WHERE id = ?", (int(session_id),)).fetchone()
         if row is None or row[0] != "running" or deleted(conn, session_id):
             return False
         if has_speakers(conn, session_id):
             raise RuntimeError(f"recording {session_id} already has speakers; they are not replaced")
+        keep = any(sp.voice is not None for sp in speakers) and voices_on()
         for sp in speakers:
             speaker_id = conn.execute(
                 "INSERT INTO speakers(session_id, label, talk_s, clip_path, clip_at_s, created_at) "
@@ -222,6 +226,8 @@ def save(conn, session_id: int, speakers: list, *, now: str) -> bool:
             conn.executemany(
                 "INSERT INTO speaker_turns(session_id, speaker_id, start_s, end_s, source) "
                 "VALUES (?, ?, ?, ?, 'engine')", [(int(session_id), speaker_id, s, e) for s, e in sp.turns])
+            if keep and sp.voice is not None:
+                heard.keep(conn, speaker_id, sp.voice, now=now)
         conn.execute("UPDATE sessions SET speakers_status = 'ready' WHERE id = ?", (int(session_id),))
         attempts.reset(conn, "speakers", int(session_id))
         change_mark.bump(conn)

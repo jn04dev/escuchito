@@ -2,7 +2,8 @@
 
 Expected values are written out from the publishers' own listings, read on 2026-11-20
 (Hugging Face's tree API for the speech model, GitHub's release API and the release's
-``checksum.txt`` for the speaker models), and from the licence notes the coordinator
+``checksum.txt`` for the speaker models; the diarization model, added on 2026-12-23,
+from Hugging Face's), and from the licence notes the coordinator
 passed in the lane brief. They are not read from the catalogue under test.
 """
 import unittest
@@ -10,6 +11,7 @@ import unittest
 from escuchito_core.models import store
 
 PARAKEET = "parakeet-ultra-Q8_0"
+DIARIZATION = "Nemotron-3-Diarization-Q8_0"
 SEGMENTATION = "sherpa-onnx-pyannote-segmentation-3-0"
 VOICEPRINT = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced"
 # MOD-2: host and delivery hosts, repository or release, file name, size, sha256,
@@ -23,9 +25,10 @@ def by_id():
 
 
 class ShippedCatalogueTests(unittest.TestCase):
-    def test_lists_exactly_the_three_models_of_mod_2(self):
+    def test_lists_exactly_the_four_models_of_mod_2(self):
         self.assertEqual({i: e["file"] for i, e in by_id().items()}, {
             PARAKEET: "parakeet-ultra-Q8_0.gguf",
+            DIARIZATION: "Nemotron-3-Diarization-Q8_0.gguf",
             SEGMENTATION: "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
             VOICEPRINT: "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"})
 
@@ -43,6 +46,7 @@ class ShippedCatalogueTests(unittest.TestCase):
     def test_sizes_and_sha256_are_the_publishers(self):
         self.assertEqual({i: (e["size"], e["sha256"]) for i, e in by_id().items()}, {
             PARAKEET: (740363168, "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59"),
+            DIARIZATION: (108664384, "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028"),
             SEGMENTATION: (6958444, "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"),
             VOICEPRINT: (28281165, "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b")})
 
@@ -54,6 +58,12 @@ class ShippedCatalogueTests(unittest.TestCase):
                           "a1539be1b849ea7463b88343e5277b373d0c4ea9"))
         self.assertEqual(speech["url"], "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/"
                                         "a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf")
+        labeller = entries[DIARIZATION]
+        self.assertEqual((labeller["host"], labeller["delivery_hosts"], labeller["repository"], labeller["revision"]),
+                         ("huggingface.co", ["us.aws.cdn.hf.co"], "handy-computer/Nemotron-3-Diarization-gguf",
+                          "dfb4385f5adcd8a108821404b787dbf3835b4590"))
+        self.assertEqual(labeller["url"], "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/"
+                                          "dfb4385f5adcd8a108821404b787dbf3835b4590/Nemotron-3-Diarization-Q8_0.gguf")
         for model_id, release in ((SEGMENTATION, "speaker-segmentation-models"),
                                   (VOICEPRINT, "speaker-recongition-models")):  # the publisher's spelling
             with self.subTest(model_id):
@@ -68,13 +78,14 @@ class ShippedCatalogueTests(unittest.TestCase):
         self.assertEqual(store.SPEECH_MODEL_ID, PARAKEET)
         speech = by_id()[store.SPEECH_MODEL_ID]
         self.assertEqual((speech["kind"], speech["file"]), ("speech", PARAKEET + ".gguf"))
+        self.assertEqual((store.DIARIZATION_MODEL_ID, by_id()[DIARIZATION]["kind"]), (DIARIZATION, "diarization"))
         self.assertEqual((store.SEGMENTATION_MODEL_ID, store.VOICEPRINT_MODEL_ID), (SEGMENTATION, VOICEPRINT))
         self.assertEqual((by_id()[SEGMENTATION]["kind"], by_id()[VOICEPRINT]["kind"]), ("segmentation", "voiceprint"))
 
     def test_licences_and_the_notices_pkg_3_asks_for(self):
         entries = by_id()
         self.assertEqual({i: e["licence"] for i, e in entries.items()},
-                         {PARAKEET: "CC-BY-4.0", SEGMENTATION: "MIT", VOICEPRINT: "Apache-2.0"})
+                         {PARAKEET: "CC-BY-4.0", DIARIZATION: "OpenMDW-1.1", SEGMENTATION: "MIT", VOICEPRINT: "Apache-2.0"})
         # PKG-3: Parakeet credits NVIDIA, Moondream and handy-computer and links CC BY 4.0
         # (the licence notes' recommended text, word for word).
         self.assertEqual(entries[PARAKEET]["notice"],
@@ -88,6 +99,11 @@ class ShippedCatalogueTests(unittest.TestCase):
             "Copyright (c) 2022 CNRS\n\nPermission is hereby granted, free of charge,"))
         self.assertIn("The above copyright notice and this permission notice shall be included in all\n"
                       "copies or substantial portions of the Software.", segmentation)
+        # OpenMDW 1.1 asks that its whole text goes with the model.
+        labeller = entries[DIARIZATION]["notice"]
+        self.assertTrue(labeller.startswith("Nemotron-3-Diarization by NVIDIA; GGUF conversion by handy-computer."))
+        self.assertIn("OpenMDW License Agreement, version 1.1 (OpenMDW-1.1)", labeller)
+        self.assertIn('THE MODEL MATERIALS ARE PROVIDED', labeller)
         # PKG-3's credit for CAM++, word for word.
         self.assertIn("CAM++ (iic/speech_campplus_sv_zh_en_16k-common_advanced, 3D-Speaker / Alibaba DAMO "
                       "Academy), ONNX export by k2-fsa/sherpa-onnx", entries[VOICEPRINT]["notice"])
@@ -113,7 +129,7 @@ class ShippedCatalogueTests(unittest.TestCase):
     def test_only_the_speech_model_is_looked_for_in_the_shared_cache(self):
         # MOD-3 names the speech model; the speaker models come from GitHub, not the Hub.
         self.assertEqual({i: bool(e.get("shared_cache")) for i, e in by_id().items()},
-                         {PARAKEET: True, SEGMENTATION: False, VOICEPRINT: False})
+                         {PARAKEET: True, DIARIZATION: False, SEGMENTATION: False, VOICEPRINT: False})
 
     def test_the_obsolete_list_is_the_two_repositories_0_2_10_downloaded(self):
         self.assertEqual(store.catalogue()["obsolete"], ["mlx-community/whisper-large-v3-turbo",

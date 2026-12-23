@@ -21,6 +21,6 @@ test('the real setup page embeds what the settings and pendant features export, 
   assert.ok(embed, 'the model step has its mount point');
   // settings.mountModelStep draws the catalogue's models there, under the models folder line.
   assert.deepEqual([...embed.querySelectorAll('[data-model]')].map(node => node.dataset.model),
-    ['parakeet-ultra-Q8_0', 'sherpa-onnx-pyannote-segmentation-3-0', '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced']);
+    ['parakeet-ultra-Q8_0', 'Nemotron-3-Diarization-Q8_0', 'sherpa-onnx-pyannote-segmentation-3-0', '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced']);
   assert.match(embed.querySelector('.models-folder').textContent, /\/fake-core\/models/);
 });

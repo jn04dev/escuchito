@@ -3,13 +3,13 @@
 # Each hash names the one arm64 wheel allowed; for numpy, the smaller of its two Apple
 # Silicon builds (macosx_14_0). Install with hashes and without dependencies:
 #   <venv>/bin/python -m pip install --require-hashes --no-deps -r core/requirements-engine.txt
-# transcribe-cpp requires only transcribe-cpp-native 0.4.2; sherpa-onnx requires only
+# transcribe-cpp requires only transcribe-cpp-native 0.6.0; sherpa-onnx requires only
 # sherpa-onnx-core 2.0.1; neither native package requires anything.
 
-transcribe-cpp==0.4.2 \
-    --hash=sha256:dbbdef5febf1f786730ef1bb038f732cd2264b544aa1177ff335ef061741bb2e
-transcribe-cpp-native==0.4.2 \
-    --hash=sha256:23e015303788951042a0a9c325be83618dee9bfd239432147e25b725b83034f0
+transcribe-cpp==0.6.0 \
+    --hash=sha256:332a5bd73a62b6d63d6b2f06e4b52d9b3c2322de3674ba34609e75947cfae6b1
+transcribe-cpp-native==0.6.0 \
+    --hash=sha256:cd55e62b8f164acb44d2a097c1b45ae919d37d819f2b6d86150b08bef44595f8
 sherpa-onnx==2.0.1 \
     --hash=sha256:89841ea2b253275f11135a232b671123f46a145536d82bf66cf07087fd93a4d1
 sherpa-onnx-core==2.0.1 \

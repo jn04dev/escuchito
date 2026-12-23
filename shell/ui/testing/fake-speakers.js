@@ -31,6 +31,12 @@ export function createSpeakerService({ data, settings, recording, findSpeaker, p
     return found;
   };
   const voiceprints = p => p.voiceprints ?? 0;
+  // people.py `listing`: a profile only while names are suggested; auto_match.py `maturity`. Each
+  // of a person's voiceprints here is of a recording of its own.
+  const known = p => {
+    const n = settings().suggest_names ? voiceprints(p) : 0;
+    return { maturity: n >= 10 ? 'mature' : n >= 3 ? 'growing' : n ? 'new' : null, profile_recordings: n || null };
+  };
   // people.py:31-49 `clean` and `name_key`: a name is text, NFC, trimmed with each run of white
   // space (Python's) made one space, at most 200 characters, with no control character; people
   // match by the name case-folded (lower-cased here, which agrees but for a few letters like ß).
@@ -259,7 +265,7 @@ export function createSpeakerService({ data, settings, recording, findSpeaker, p
       const [x, y] = [nameKey(a.name), nameKey(b.name)];
       return x < y ? -1 : x > y ? 1 : a.id - b.id;
     }).map(p => ({
-      id: p.id, name: p.name, voiceprints: voiceprints(p),
+      id: p.id, name: p.name, voiceprints: voiceprints(p), ...known(p),
       // people.py:76-84 `listing`: recordings outside Deleted where a speaker merged into none
       // names them.
       recordings: data.recordings.filter(r => !r.deleted && r.speakers.some(s => s.person_id === p.id && !s.merged_into)).length,

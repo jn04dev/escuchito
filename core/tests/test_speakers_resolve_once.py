@@ -1,6 +1,6 @@
-"""A speaker job finds its two models once (SPK-14; plan 6.2, W15).
+"""A speaker job finds its three models once (SPK-14; plan 6.2, W15).
 
-The step checks that both models are installed before it claims, and loads them right
+The step checks that its models are installed before it claims, and loads them right
 after: one ``models.store.resolve`` of each per job, not one for the check and another
 for the load (``DEFERRED - speakers-engine`` row 7).
 """
@@ -22,6 +22,8 @@ class ResolveOnceTests(SpeakerJobTestCase):
         self.addCleanup(holder.release)
         self.enterContext(mock.patch.object(job, "MODELS", holder))
         self.enterContext(mock.patch.dict(sys.modules, {"sherpa_onnx": fake_sherpa()}))
+        # Its file is a stand-in, so the pipeline labels in its place.
+        self.enterContext(mock.patch.object(diarize.SpeakerModels, "_load_labeller", return_value=None))
         self.asked = []
 
         def resolve(model_id, paths):
@@ -33,7 +35,8 @@ class ResolveOnceTests(SpeakerJobTestCase):
         sid = self.store.recording([(60.0, [(0, 20, 0), (21, 38, 1)])])
         self.step()
         self.assertEqual(self.store.status(sid), ("ready", 0))
-        self.assertEqual(sorted(self.asked), sorted([diarize.constants.SEGMENTATION_MODEL_ID,
+        self.assertEqual(sorted(self.asked), sorted([diarize.constants.DIARIZATION_MODEL_ID,
+                                                     diarize.constants.SEGMENTATION_MODEL_ID,
                                                      diarize.constants.VOICEPRINT_MODEL_ID]))
 
     def test_a_check_not_followed_by_a_claim_is_not_reused_later(self):
@@ -43,7 +46,7 @@ class ResolveOnceTests(SpeakerJobTestCase):
         self.asked.clear()
         self.step()
         self.assertEqual(self.store.status(sid), ("ready", 0))
-        self.assertEqual(len(self.asked), 2)   # checked again, once, for the job that ran
+        self.assertEqual(len(self.asked), 3)   # checked again, once, for the job that ran
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ Each such file's entry in ``index.json`` names the package and the file in its
 ``RECORD`` hash, so an edit of the notice together with its sha256 in the index (which
 ``notices.problems`` alone accepts) is refused, and ``build/package_core.py`` stops on it.
 The ``RECORD`` hashes below were read from the pinned wheels themselves
-(``transcribe_cpp_native-0.4.2``, ``sherpa_onnx-2.0.1``, and for row 2's components each
+(``transcribe_cpp_native-0.6.0``, ``sherpa_onnx-2.0.1``, and for row 2's components each
 pinned wheel's ``RECORD`` as installed), not from the files under test.
 """
 import base64
@@ -18,13 +18,13 @@ from tests.test_licence_notices import LICENCES, ScratchCopy, notices
 from tests.test_run_scratch_roots import SEEDS, _fresh_seed
 
 RECORDS = {
-    ("transcribe-cpp-native", "transcribe_cpp_native-0.4.2.dist-info/licenses/LICENSE"):
+    ("transcribe-cpp-native", "transcribe_cpp_native-0.6.0.dist-info/licenses/LICENSE"):
         "hqU2M7VvawKdPLQhWLzHqsDN_4mKzrE-g7k-Nou8SsY",
-    ("transcribe-cpp-native", "transcribe_cpp_native-0.4.2.dist-info/licenses/ggml/LICENSE"):
+    ("transcribe-cpp-native", "transcribe_cpp_native-0.6.0.dist-info/licenses/ggml/LICENSE"):
         "lPKbvtaiLDW5ksXG6_DnyS8TuDa5Dzb0YcnPLw8dAQ0",
-    ("transcribe-cpp-native", "transcribe_cpp_native-0.4.2.dist-info/licenses/src/third_party/silero_vad/LICENSE"):
+    ("transcribe-cpp-native", "transcribe_cpp_native-0.6.0.dist-info/licenses/src/third_party/silero_vad/LICENSE"):
         "LmPpo4tuj8DHvDfOF0ysoYYocIVsba9Wl8-3heklUgs",
-    ("transcribe-cpp-native", "transcribe_cpp_native-0.4.2.dist-info/licenses/src/third_party/miniz/LICENSE"):
+    ("transcribe-cpp-native", "transcribe_cpp_native-0.6.0.dist-info/licenses/src/third_party/miniz/LICENSE"):
         "byD6dnKwDi6XXCkd9zfPInrd860y42_vP-D0FuRmTT0",
     ("sherpa-onnx", "sherpa_onnx-2.0.1.dist-info/licenses/LICENSE"): "z8d0m5b2O9McPEK1xHG_dWgUBT6EfBDz6wA0F7xSPTA",
     # Row 2's components, from the RECORD of each pinned wheel as installed.

@@ -43,7 +43,7 @@ PINNED = {
 }
 # Each notice that must come from a wheel: (package, the file's path in its RECORD). A
 # re-pinned wheel changes its paths here.
-_TCPP, _SHERPA = "transcribe_cpp_native-0.4.2.dist-info/licenses/", "sherpa_onnx-2.0.1.dist-info/licenses/LICENSE"
+_TCPP, _SHERPA = "transcribe_cpp_native-0.6.0.dist-info/licenses/", "sherpa_onnx-2.0.1.dist-info/licenses/LICENSE"
 _NUMPY = "numpy-2.4.6.dist-info/licenses/"
 WHEEL_SOURCED: dict[str, tuple[str, str]] = {
     "transcribe-cpp/LICENSE": ("transcribe-cpp-native", _TCPP + "LICENSE"),

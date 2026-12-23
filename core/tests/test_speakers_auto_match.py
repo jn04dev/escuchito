@@ -30,6 +30,17 @@ class RuleTests(unittest.TestCase):
     def test_the_measured_values(self):
         self.assertEqual((constants.AUTO_MIN_SCORE, constants.AUTO_MIN_MARGIN, constants.AUTO_MIN_SESSIONS,
                           constants.AUTO_MIN_TALK_S, constants.AUTO_MIN_SPEECH_S), (0.88, 0.15, 3, 60.0, 30.0))
+        self.assertEqual((constants.AUTO_MIN_SCORE_MATURE, constants.MATURE_RECORDINGS), (0.86, 10))
+
+    def test_the_score_needed_and_how_well_the_voice_is_known_are_weighed_together(self):
+        self.assertEqual([auto_match.maturity(n) for n in (0, 1, 2, 3, 9, 10, 40)],
+                         ["new", "new", "new", "growing", "growing", "mature", "mature"])
+        for score, sessions, named in ((0.99, 1, False), (0.99, 2, False), (0.87, 9, False), (0.88, 9, True),
+                                       (0.87, 10, True), (0.86, 10, True), (0.859, 10, False)):
+            with self.subTest(score=score, sessions=sessions):
+                self.assertIs(judge(match(score=score, sessions=sessions)).auto, named)
+        # A mature profile lowers the score alone: every other gate stays.
+        self.assertEqual(judge(match(score=0.87, sessions=10, margin=0.14)).failed, ("margin",))
 
     def test_every_gate_passing_is_an_auto_match(self):
         self.assertEqual(judge(), auto_match.Verdict(True, ()))

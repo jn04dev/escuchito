@@ -71,6 +71,19 @@ class VoiceprintTests(unittest.TestCase):
         self.wav = Path(tmp.name) / "a.wav"
         second_wav(self.wav, 100)
 
+    def test_a_window_unlike_the_rest_is_left_out(self):
+        me, them = [1.0, 0.0], [0.0, 1.0]
+        vp = embed.voiceprint(self.wav, [(0, 60)], RecordingModel([me, me, them, me, me, me]), min_s=FLOOR)
+        np.testing.assert_allclose(vp.vector, me, atol=1e-6)
+        self.assertEqual(vp.seconds, 60)
+
+    def test_no_window_is_left_out_when_half_of_them_disagree_or_there_are_two(self):
+        me, them = [1.0, 0.0], [0.0, 1.0]
+        for seconds, vectors in ((40, [me, them, me, them]), (20, [me, them])):
+            with self.subTest(seconds=seconds):
+                vp = embed.voiceprint(self.wav, [(0, seconds)], RecordingModel(vectors), min_s=FLOOR)
+                np.testing.assert_allclose(vp.vector, np.array([1, 1]) / np.sqrt(2), atol=1e-6)
+
     def test_longest_spans_first_up_to_sixty_seconds_in_ten_second_windows(self):
         model = RecordingModel()
         vp = embed.voiceprint(self.wav, [(0, 10), (20, 50), (60, 100)], model, min_s=FLOOR)

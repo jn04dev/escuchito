@@ -74,6 +74,7 @@ class ToneModels:
     """``diarize.SpeakerModels``' interface, telling voices apart by pitch."""
 
     model_id = "tone-model"
+    main = False   # repaired as the pipeline's labels are
 
     def __init__(self, *, present=True, on_diarize=None):
         self.present = present     # whether both models are installed
@@ -116,6 +117,9 @@ class ToneModels:
             else:
                 turns.append([start, end, k])
         return [tuple(t) for t in turns]
+
+    def crowd(self, pcm, turns):
+        return None   # these voices never use every number a labeller has
 
     def vec(self, samples):
         v = np.zeros(len(TONES), np.float32)

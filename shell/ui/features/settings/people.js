@@ -25,10 +25,20 @@ export function mountPeople(body, ctx) {
   const voiceCount = n => (n === 0 ? t('voicesNone') : n === 1 ? t('voicesOne') : t('voicesMany', { count: n }));
   const recordingCount = n => (n === 1 ? t('recordingsOne') : t('recordingsMany', { count: n }));
 
+  // How well the voice is known (auto_match.maturity), which decides whether it can be named by
+  // itself; the core says nothing while names are not suggested, or without a saved voice.
+  function known(one) {
+    const count = one.profile_recordings;
+    const text = one.maturity === 'mature' ? t('voiceMature', { count }) : one.maturity === 'growing' ? t('voiceGrowing', { count })
+      : one.maturity === 'new' ? t('voiceNew') : null;
+    return text && h('p', { class: 'person-facts', dataset: { maturity: one.maturity } }, text);
+  }
+
   function draw() {
     list.replaceChildren(...(people.length ? people.map(one => h('li', { class: 'person', dataset: { person: String(one.id) } },
       h('div', { class: 'person-text' }, h('p', { class: 'person-name' }, one.name),
-        h('p', { class: 'person-facts' }, `${recordingCount(one.recordings)} · ${voiceCount(one.voiceprints)}`)),
+        h('p', { class: 'person-facts' }, `${recordingCount(one.recordings)} · ${voiceCount(one.voiceprints)}`),
+        known(one)),
       h('div', { class: 'person-actions' },
         h('button', { type: 'button', class: 'button', dataset: { action: 'person-rename' }, 'aria-label': t('renameNamed', { name: one.name }), on: { click: () => rename(one) } }, t('rename')),
         h('button', { type: 'button', class: 'button', dataset: { action: 'person-delete' }, 'aria-label': t('deleteNamed', { name: one.name }), on: { click: () => remove(one) } }, t('delete')))))
