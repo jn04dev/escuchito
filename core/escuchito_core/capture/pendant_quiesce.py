@@ -89,14 +89,12 @@ def _controller_busy_reason(controller: Any, conn: Any) -> Optional[str]:
         return "wait for pending wearable command to finish before switching wearables"
     orch = _live_orchestrator(controller)
     if orch is not None:
-        transfer_active = getattr(orch, "transfer_active", None)
-        if callable(transfer_active) and transfer_active():
-            return "wait for pendant sync to finish before switching wearables"
-        empty_task = getattr(orch, "_empty_task", None)
-        if bool(getattr(orch, "empty_active", False)) or (
-            empty_task is not None and callable(getattr(empty_task, "done", None)) and not empty_task.done()
-        ):
+        # Values on every orchestrator, not methods. An Empty pendant run is a transfer too,
+        # so it is asked about first.
+        if getattr(orch, "empty_active", False):
             return "wait for Empty pendant to finish"
+        if getattr(orch, "transfer_active", False):
+            return "wait for pendant sync to finish before switching wearables"
         return None
     for key, active_states, msg in (
         ("device.sync_status", ("syncing", "preparing"), "wait for pendant sync to finish before switching wearables"),

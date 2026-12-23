@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import app_monitor, app_tasks, commands, pendant_service, runtime, review, services, trash, updater, worker_idle, worker_restart, worker_restart_service
+from . import app_monitor, app_tasks, commands, pendant_service, runtime, review, services, supervisor_restart, trash, updater, worker_idle, worker_restart, worker_restart_service
 from .updater import auto as auto_update
 from .app_metrics import (_iso_timestamp, _metric_number, _parse_timestamp,
                           _stale_metric, _storage_percent, build_health_checks)
@@ -131,6 +131,9 @@ class AppService:
             paths=lambda: self.paths, stop=self._stop, client=lambda: self._client_mode,
             consent=lambda: self.settings.consent_accepted)
         worker_restart_service.bind(self.ctx, self.restarts)
+        self.recorder_restarts = supervisor_restart.SupervisorRestarts(
+            start=lambda: self._start_child("supervisor"), current=lambda: self.children.get("supervisor"),
+            lock=self.restarts.lock, stop=self._stop, client=lambda: self._client_mode)
         updater.bind(self.ctx, updater.UpdaterHooks(
             install_blocked_reason=lambda: updater.update_blocked_from_app(self),
             current_version=_version,
@@ -706,6 +709,7 @@ class AppService:
             while not self._stop.wait(0.5):
                 try:
                     self.restarts.watch()
+                    self.recorder_restarts.watch()
                     monitor.look()
                 except Exception:
                     log.debug("a monitor pass failed; the next one starts over", exc_info=True)

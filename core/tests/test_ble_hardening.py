@@ -16,10 +16,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from escuchito_core.capture import omi_link, protocol, standby
+from escuchito_core.capture import omi_link, pendant_quiesce, protocol, standby
 from escuchito_core.capture.device_controller import DeviceCaptureController
 from escuchito_core.capture.device_runtime import M_LAST_SEEN_AT, DeviceRuntime
 from escuchito_core.capture.device_sync.orchestrator import SyncOrchestrator
+from escuchito_core.capture.limitless_adapter import LimitlessDrainOrchestrator
 from escuchito_core.capture.omi_link import BleakOmiLink
 from escuchito_core.capture.standby import CAPTURING, OUT_OF_RANGE, STANDBY, StandbyManager
 from escuchito_core.config import Paths
@@ -200,6 +201,40 @@ class MidDrainVitalsPauseTest(_RuntimeCase):
         self.assertTrue(orch.transfer_active)
         orch._empty = SimpleNamespace(status=SimpleNamespace(state="ended"))
         self.assertFalse(orch.transfer_active)
+
+
+    def test_switching_wearables_waits_for_a_sync_and_for_empty_pendant_by_name(self):
+        orch = SyncOrchestrator(self.conn, self.paths.home / "audio", self.paths.staging_dir)
+        controller = SimpleNamespace(is_capturing=False, runtime=SimpleNamespace(orchestrator=orch))
+        reason = lambda: pendant_quiesce._controller_busy_reason(controller, self.conn)
+        self.assertIsNone(reason())
+        orch._draining = True
+        self.assertIn("pendant sync", reason())
+        orch._draining = False
+        orch._empty = SimpleNamespace(status=SimpleNamespace(state="running"))
+        self.assertIn("Empty pendant", reason())
+        orch._empty = SimpleNamespace(status=SimpleNamespace(state="ended"))
+        self.assertIsNone(reason())
+        limitless = LimitlessDrainOrchestrator(self.conn, self.paths.staging_dir)
+        controller.runtime.orchestrator = limitless
+        self.assertIsNone(reason())
+        limitless._active = True
+        self.assertIn("pendant sync", reason())
+
+    def test_an_idle_limitless_pendant_is_read_and_a_syncing_one_is_not(self):
+        link = _CountingLink()
+        orch = LimitlessDrainOrchestrator(self.conn, self.paths.staging_dir)
+        orch._active = True
+        self.runtime = DeviceRuntime(
+            self.paths, link_factory=lambda: link, orchestrator_factory=lambda _c: orch,
+            haptics=_FakeHaptics(), vitals_interval_s=0.02,
+        )
+        self.runtime.start()
+        self.assertTrue(_wait_for(lambda: self.runtime.standby.connected))
+        time.sleep(0.12)
+        self.assertEqual(link.battery_reads, 0)
+        orch._active = False
+        self.assertTrue(_wait_for(lambda: link.battery_reads > 0))
 
 
 class InFlightConnectCaptureTest(unittest.IsolatedAsyncioTestCase):
