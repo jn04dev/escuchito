@@ -4,6 +4,7 @@ The clock is an argument: no test moves the Mac's clock. Each class of audio AUD
 protects has its own test that the audio survives a clock moved past the retention.
 """
 import os
+import unicodedata
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -242,6 +243,23 @@ class SharedSourceTests(unittest.TestCase):
 
         self.assertEqual(self.states(due), ["expired"])
         self.assertTrue(self.source.exists())   # AUD-5: a failed transcription's audio stays
+
+    def test_a_file_a_sharer_names_in_another_spelling_stays(self):
+        """APFS opens one file by any case and either Unicode form of its name."""
+        composed = unicodedata.normalize("NFC", "reuni\u00f3n-1.wav")
+        for name, other in (("synthetic-sha-1.wav", "SYNTHETIC-Sha-1.WAV"),
+                            (composed, unicodedata.normalize("NFD", composed))):
+            with self.subTest(other=ascii(other)):
+                self.source = self.home.place(speech_wav(60), "staging", name)
+                spelled = self.source.with_name(other)
+                if not spelled.exists():
+                    self.skipTest("this volume keeps the two spellings apart")
+                due = self.failed_import()
+                session = self.home.session(kind="ingest", status="failed")
+                self.home.segment(session, path=spelled, source="file", status="failed")
+                run(self.home)
+                self.assertEqual(self.states(due), ["expired"])
+                self.assertTrue(self.source.exists())   # AUD-5: the failed transcription's audio
 
     # -- AUD-5: a file a pending command needs stays, whatever the state of the segment
     # -- through which the command needs it (A8)

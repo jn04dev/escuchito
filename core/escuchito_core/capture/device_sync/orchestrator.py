@@ -242,6 +242,11 @@ class SyncOrchestrator:
     def transfer_active(self) -> bool:
         return self._draining or self._empty_active()
 
+    @property
+    def empty_active(self) -> bool:
+        """The transfer is an Empty pendant run (``pendant_quiesce`` tells the user which)."""
+        return self._empty_active()
+
     # -- connection lifecycle (sync callbacks from the capture layer) ---------
 
     def set_client(self, client) -> None:

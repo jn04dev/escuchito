@@ -13,6 +13,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Protocol
@@ -31,6 +32,11 @@ log = logging.getLogger(__name__)
 # mechanism. One second is well under any human-perceptible latency for start/stop
 # while costing a trivial number of no-op queries.
 DEFAULT_TICK_INTERVAL_S = 1.0
+
+# How long a tick waits for a store another process keeps locked, and between two tries.
+# Each try has itself waited the connection's ``busy_timeout`` (30 s).
+LOCK_PATIENCE_S = 300.0
+LOCK_RETRY_S = 1.0
 
 
 class CaptureController(Protocol):
@@ -273,7 +279,11 @@ def tick(
     ``dispatch_capture_commands``, so anything escaping here is a store-level failure
     (the DB is gone, the disk is full), and a daemon that logged those and kept
     ticking would look alive while silently doing nothing. Dying releases the
-    single-instance lock and lets a restart run the recovery sequence properly.
+    single-instance lock and lets a restart run the recovery sequence properly; the app
+    makes that restart (``supervisor_restart``). A lock that another process already holds
+    never gets this far: ``run_loop`` waits for it BEFORE a tick, because no step in here can
+    simply be repeated (a claimed command, a rotation half made and a link's death already
+    taken off its queue would each be lost to the second try).
     """
     # Storage protection runs FIRST and reads only persisted meta observations.  It
     # therefore still acts when there is no device controller, Bluetooth is down, or
@@ -331,6 +341,35 @@ def tick(
     return result
 
 
+def wait_until_writable(conn: sqlite3.Connection, stop: threading.Event) -> bool:
+    """Wait while another process holds the store's write lock. True once the store can be
+    written, False when ``stop`` is set first.
+
+    Audio already being recorded goes on meanwhile: its writer is a file, on its own thread.
+    Taking the lock and letting it go writes nothing. Any other failure propagates, and so
+    does the lock itself after ``LOCK_PATIENCE_S`` (each try has waited ``busy_timeout``)."""
+    since = None
+    while not stop.is_set():
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", 0) & 0xFF not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            now = time.monotonic()
+            if since is None:
+                since = now
+                log.warning("another process holds the store's lock (%s); waiting for it", exc)
+            if now - since >= LOCK_PATIENCE_S:
+                raise
+            stop.wait(LOCK_RETRY_S)
+            continue
+        conn.execute("ROLLBACK")
+        if since is not None:
+            log.info("the store can be written again")
+        return True
+    return False
+
+
 def run_loop(
     state,
     controller: CaptureController,
@@ -358,7 +397,7 @@ def run_loop(
     )
     owner = owner_tag()
     ticks = 0
-    while not stop.is_set():
+    while not stop.is_set() and wait_until_writable(conn, stop):
         tick(conn, controller, sessions, failover, owner=owner)
         # Stamp the capture heartbeat on THIS (main) thread if audio advanced, so the
         # write never rides the audio callback thread against the main connection.

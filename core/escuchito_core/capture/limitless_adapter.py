@@ -175,6 +175,7 @@ class LimitlessDrainOrchestrator:
     def clear_client(self) -> None:
         self.set_client(None)
 
+    @property
     def transfer_active(self) -> bool:
         return self._active
 

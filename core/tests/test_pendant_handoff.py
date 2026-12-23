@@ -108,7 +108,7 @@ class PendantHandoffTests(unittest.TestCase):
             events.clear()
             idle_with_orch = SimpleNamespace(
                 is_capturing=False,
-                device=SimpleNamespace(runtime=SimpleNamespace(orchestrator=SimpleNamespace(transfer_active=lambda: False))),
+                device=SimpleNamespace(runtime=SimpleNamespace(orchestrator=SimpleNamespace(transfer_active=False))),
             )
             stop_tick3 = threading.Event()
 

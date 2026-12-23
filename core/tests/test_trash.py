@@ -1,12 +1,14 @@
 """Deleted lifecycle regressions against preserved, synthetic local fixtures only."""
 import json
+import os
 import tempfile
+import unicodedata
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from escuchito_core import commands, review, trash
+from escuchito_core import commands, home_files, review, trash
 from escuchito_core.app_service import AppError, AppService
 from escuchito_core.capture.device_sync.pipeline import synced_file_ts_set
 from escuchito_core.capture.opus_container import OpusContainerWriter
@@ -314,6 +316,81 @@ class TrashTests(unittest.TestCase):
         self.assertEqual([source for source, _ in self.moved].count(audio), 1)
         self.assertTrue(review.metadata(self.conn, deleted_id).get("trashed_at"))
         self.assertTrue(review.metadata(self.conn, other_id).get("trashed_at"))
+
+    def test_a_row_that_reaches_the_file_through_a_link_of_another_name_still_shares_it(self):
+        first, _ = self.session()
+        _segment, audio = self.audio(first)
+        second, _ = self.session(deleted=False)
+        self.assertFalse(trash._shared(self.conn, first, audio))
+        link = audio.with_name("another-name.omiopus")
+        link.symlink_to(audio)
+        self.audio(second, path=link)
+        self.assertTrue(trash._shared(self.conn, first, audio))
+
+    def recorded(self, name):
+        audio = self.paths.home / "audio" / name
+        audio.parent.mkdir(exist_ok=True)
+        audio.write_bytes(b"synthetic recording, not real audio")
+        return audio
+
+    def spelled(self, audio, name):
+        """``audio`` under another spelling of its name, on a volume that takes both as one."""
+        other = audio.with_name(name)
+        self.assertNotEqual(str(other), str(audio))
+        if not other.exists():
+            self.skipTest("this volume keeps the two spellings apart")
+        return other
+
+    def assertKeptWhileInUse(self, audio, other):
+        """Deleting the recording that names ``audio`` leaves it while a live one names it as
+        ``other``, whichever of the two spellings the deleted one holds."""
+        for mine, theirs in ((audio, other), (other, audio)):
+            with self.subTest(deleted=ascii(mine.name), live=ascii(theirs.name)):
+                self.conn.execute("DELETE FROM segments")   # only these two recordings name it
+                deleted, transcript = self.session()
+                self.audio(deleted, path=mine)
+                live, _ = self.session(deleted=False)
+                self.audio(live, path=theirs)
+                self.assertTrue(trash._shared(self.conn, deleted, mine))
+                result = self.empty()
+                self.assertEqual((result["trashed"], result["failed"]), (1, 0))
+                self.assertFalse(transcript.exists())
+                self.assertEqual(audio.read_bytes(), b"synthetic recording, not real audio")
+
+    def test_audio_a_live_recording_names_in_another_case_is_not_moved(self):
+        audio = self.recorded("Reunion-Uno.m4a")
+        self.assertKeptWhileInUse(audio, self.spelled(audio, "REUNION-uno.M4A"))
+
+    def test_audio_a_live_recording_names_in_another_unicode_form_is_not_moved(self):
+        composed = unicodedata.normalize("NFC", "reuni\u00f3n-ma\u00f1ana.m4a")
+        audio = self.recorded(composed)
+        self.assertKeptWhileInUse(audio, self.spelled(audio, unicodedata.normalize("NFD", composed)))
+        self.assertKeptWhileInUse(audio, self.spelled(audio, unicodedata.normalize("NFD", composed).upper()))
+
+    def test_audio_named_through_a_folder_in_another_case_is_not_moved(self):
+        audio = self.recorded("folder-case.m4a")
+        other = audio.parent.with_name(audio.parent.name.upper()) / audio.name
+        if not other.exists():
+            self.skipTest("this volume keeps the two spellings apart")
+        live, _ = self.session(deleted=False)
+        self.audio(live, path=other)
+        self.assertTrue(trash._shared(self.conn, self.session()[0], audio))
+
+    def test_files_of_one_name_in_two_folders_are_two_files(self):
+        first, _ = self.session()
+        _segment, audio = self.audio(first, name="one-name.m4a")
+        self.audio(self.session(deleted=False)[0], folder="staging", name="ONE-NAME.m4a")
+        self.assertFalse(trash._shared(self.conn, first, audio))
+        self.assertEqual(self.empty()["failed"], 0)
+        self.assertFalse(audio.exists())
+
+    def test_other_recordings_files_are_told_apart_without_resolving_their_paths(self):
+        first, path = self.session()
+        for _ in range(5):
+            self.audio(self.session(deleted=False)[0])
+        with patch.object(home_files.os.path, "realpath", side_effect=os.path.realpath) as resolve:
+            self.assertFalse(trash._shared(self.conn, first, path))
+        self.assertEqual(resolve.call_count, 0)
 
     def test_failure_then_retry_moves_each_remaining_file_once(self):
         ident, transcript = self.session()

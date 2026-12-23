@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, Union
 
-from ..capture.opus_decoder import decode_container
+from ..capture.container_pcm import decode_container
 
 
 log = logging.getLogger(__name__)

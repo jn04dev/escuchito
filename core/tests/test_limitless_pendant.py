@@ -245,7 +245,7 @@ class LimitlessAdapterAndDrainTests(unittest.TestCase):
             # Failed initial status write clears _active in finally, and reconcile_pending clears leftover syncing
             with mock.patch.object(orch, "_persist_status", side_effect=RuntimeError("db locked")):
                 self.assertIsNone(asyncio.run(orch.manual_drain()))
-            self.assertFalse(orch.transfer_active())
+            self.assertFalse(orch.transfer_active)
             orch._persist_status("syncing", files_imported=1)
             asyncio.run(orch.reconcile_pending())
             st = json.loads(conn.execute("SELECT value FROM meta WHERE key='device.sync_status'").fetchone()[0])

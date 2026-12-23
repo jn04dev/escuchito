@@ -155,11 +155,11 @@ SELECT s.id, s.kind, s.status, s.started_at, s.created_at, s.user_title, s.title
             THEN json_extract(x.value, '$.lines') > 0
             ELSE EXISTS(SELECT 1 FROM segments g, json_each(CASE WHEN json_valid(g.asr_segments)
                           THEN g.asr_segments ELSE '[]' END) j
-                        WHERE g.session_id = s.id AND g.status = 'transcribed'
+                        WHERE g.session_id = s.id AND +g.status = 'transcribed'
                           AND CASE WHEN j.type = 'array'   -- a line; text that is not a string is
                                 THEN json_type(j.value, '$[2]') <> 'text'   -- never blank to the loader (str())
                                   OR trim(json_extract(j.value, '$[2]'), {_BLANKS}) <> '' END)
-              OR EXISTS(SELECT 1 FROM segments g WHERE g.session_id = s.id AND g.status = 'transcribed'
+              OR EXISTS(SELECT 1 FROM segments g WHERE g.session_id = s.id AND +g.status = 'transcribed'
                           AND {_MAYBE_UNREADABLE}) END AS speech
 {_REVIEWED}
 LEFT JOIN meta x ON x.key = '{index.KEY_PREFIX}' || s.id

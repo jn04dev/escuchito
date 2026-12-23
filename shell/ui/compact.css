@@ -41,14 +41,17 @@ button:disabled { opacity:.6; cursor:not-allowed; }
 .device-status.good { color:var(--ok); }
 .device-meta { display:flex; justify-content:space-between; gap:8px; margin-top:5px; color:var(--faint); font:10px var(--mono); }
 .device-meta .stale::after { content:' *'; }
-.main { flex:1; min-height:0; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:12px 0; overflow:auto; overscroll-behavior:contain; }
+.main { isolation:isolate; flex:1; min-height:0; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:12px 0; overflow:auto; overscroll-behavior:contain; }
 .source-switch { display:flex; flex:none; width:230px; padding:2px; gap:2px; margin:0 0 10px; border-radius:var(--r-md); background:var(--hover); }
 .source-switch button { flex:1; min-width:0; min-height:30px; border:0; border-radius:var(--r-sm); background:none; color:var(--muted); font-size:11px; }
 .source-switch [aria-pressed="true"] { background:var(--surface); color:var(--ink); }
 .source-label { display:none; }
 .record { display:grid; place-items:center; flex:none; width:112px; height:112px; border:2px solid var(--line-strong); border-radius:50%; background:var(--surface); color:var(--faint); margin:0 0 12px; }
 .record:hover { border-color:var(--accent); }
-.record.live { border-color:var(--ember); color:var(--ember); animation:breathe 1.9s ease-in-out infinite; }
+.record.live { position:relative; border-color:var(--ember); color:var(--ember); }
+/* The pulse is a disc behind the button, moved by transform alone: the window server scales it, so
+   nothing is painted again. An animated box-shadow was repainted at every frame of a recording. */
+.record.live:not(:disabled)::before { content:''; position:absolute; z-index:-1; inset:-2px; border-radius:50%; background:var(--pulse); pointer-events:none; animation:breathe 1.9s ease-in-out infinite; }
 .record-mark { width:44px; height:40px; }
 .state { font:500 16px var(--serif); }
 .timer { margin-top:4px; font:300 26px var(--mono); font-variant-numeric:tabular-nums; }
@@ -61,5 +64,5 @@ button:disabled { opacity:.6; cursor:not-allowed; }
 .secondary[data-action="hide"] { width:30px; font-size:18px; }
 .notice { padding:12px; margin:6px 0; border:1px solid var(--line); border-radius:var(--r-md); color:var(--muted); font-size:12px; line-height:1.5; }
 .action-error { flex:none; margin:8px 0 0; color:var(--danger); font-size:11px; text-align:center; }
-@keyframes breathe { 0%,100% { box-shadow:0 0 0 0 var(--pulse); } 50% { box-shadow:0 0 0 9px var(--pulse); } }
+@keyframes breathe { 0%,100% { transform:scale(1); } 50% { transform:scale(1.1607); } }  /* 9px on 112px */
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
