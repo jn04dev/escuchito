@@ -79,6 +79,25 @@ test('People lists each person with their recordings and saved voices (SPK-8)', 
   assert.match(words(person(doc, 'Ana Prueba')), /recording/);
 });
 
+test('People says how well each voice is known while names are suggested, and nothing otherwise', async () => {
+  const levels = { 'Ana Prueba': 1, 'Leo Ejemplo': 4, 'Mara Muestra': 12, 'Teo Ensayo': 0 };
+  const wrap = inner => ({ ...inner, call: async (method, params) => {
+    const answer = await inner.call(method, params);
+    if (method !== 'people.list') return answer;
+    return { ...answer, people: answer.people.map(p => {
+      const n = levels[p.name];
+      return { ...p, voiceprints: n, maturity: n >= 10 ? 'mature' : n >= 3 ? 'growing' : n ? 'new' : null, profile_recordings: n || null };
+    }) };
+  } });
+  const { doc } = await open({ wrap });
+  assert.match(words(person(doc, 'Ana Prueba')), /New voice: named by itself from 3 recordings/);
+  assert.match(words(person(doc, 'Leo Ejemplo')), /Growing voice: 4 recordings, mature at 10/);
+  assert.match(words(person(doc, 'Mara Muestra')), /Mature voice: 12 recordings/);
+  assert.equal(person(doc, 'Teo Ensayo').querySelector('[data-maturity]'), null);
+  const off = await open({ core: { settings: { suggest_names: false } } });
+  assert.equal(off.doc.querySelector('[data-maturity]'), null);
+});
+
 test('Rename asks for the new name and renames the person; a name taken is refused in the sheet (SPK-8)', async () => {
   const { doc, core, settle } = await open();
   person(doc, 'Leo Ejemplo').querySelector('[data-action="person-rename"]').click();
@@ -135,6 +154,34 @@ test('Delete all saved voices asks first, deletes every voiceprint, keeps the pe
   assert.ok([...doc.querySelectorAll('.toast')].some(toast => /Deleted 3 saved voices/.test(words(toast))));
   assert.equal(doc.querySelector('[data-action="delete-voiceprints"]').disabled, true);
   assert.match(words(doc.querySelector('[data-setting="voiceprints"]')), /No voices are saved/);
+});
+
+test('voices saved without a name are counted and can be deleted with no person named at all (SPK-16)', async () => {
+  const { doc, core, settle } = await open({ core: { empty: true, unnamedVoices: 5 } });
+  const row = doc.querySelector('[data-setting="voiceprints"]');
+  const button = doc.querySelector('[data-action="delete-voiceprints"]');
+  assert.equal(doc.querySelectorAll('.person').length, 0);
+  assert.match(words(row), /5 saved voices/);
+  assert.equal(button.disabled, false);
+  button.click();
+  await settle();
+  assert.match(words(sheet(doc)), /Delete all 5 saved voices\?/);
+  sheet(doc).querySelector('[data-action="delete"]').click();
+  await settle();
+  assert.equal((await core.call('people.list')).saved_voices, 0);
+  assert.ok([...doc.querySelectorAll('.toast')].some(toast => /Deleted 5 saved voices/.test(words(toast))));
+  assert.match(words(row), /No voices are saved/);
+  assert.equal(button.disabled, true);
+});
+
+test('saved voices with a name and without are counted together, and one alone reads as one', async () => {
+  const both = await open({ core: { unnamedVoices: 2 } });
+  assert.match(words(both.doc.querySelector('[data-setting="voiceprints"]')), /5 saved voices/);
+  const { doc, settle } = await open({ core: { empty: true, unnamedVoices: 1 } });
+  assert.match(words(doc.querySelector('[data-setting="voiceprints"]')), /1 saved voice,/);
+  doc.querySelector('[data-action="delete-voiceprints"]').click();
+  await settle();
+  assert.match(words(sheet(doc)), /Delete the 1 saved voice\?/);
 });
 
 // The core ends every speaker Undo when it takes "Delete all saved voices", and keeps it when it

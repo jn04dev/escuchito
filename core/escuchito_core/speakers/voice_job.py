@@ -11,23 +11,32 @@ compares and marks nothing. Settings writes a switch-off under the same lock
 says, each pass first does ``clip_job``'s work, a clip an edit left stale cut again
 (SPK-5), and does no voice work when that did any.
 
-ONE UNIT OF WORK is one recording whose audio is still kept, that is labelled
-(``ready``) and not in Deleted or the Trash, and that holds speakers needing work:
+THE WORK is in recordings that are labelled (``ready``) and not in Deleted or the Trash:
 
-* a **named** speaker with no voiceprint taken from it gets one for its person, taken
-  once per naming: when the step has taken it, or found too little speech, it marks the
-  speaker (``voiceprints.MARK``) and does not come back until an edit changes that
-  speaker. So turning the switch on takes voiceprints for the people already named,
+* a **named** speaker with no voiceprint taken from the turns it has gets one for its
+  person, taken once per naming: when the step has taken it, or found too little speech,
+  it marks the speaker (``voiceprints.MARK``) and does not come back until an edit changes
+  that speaker. So turning the switch on takes voiceprints for the people already named,
   and "Delete all saved voices" is not undone by the step taking them again;
 * an **unnamed**, undismissed speaker is compared with every person's profile
   (``profile``: since v1.3 a weighted, outlier-trimmed centroid of their voiceprints) and,
   while the opt-in ``auto_approve_speakers`` is on and every gate passes, named by the
   step itself (``auto_match``); otherwise given the suggestion ``suggest.choose`` makes, or
   none. Its mark keeps the match's diagnostics (and the gates that failed). It is checked
-  again whenever the stored voiceprints change. Its own voiceprint is never stored (spec
-  section 2), nor is one taken from it while it stays auto-matched (no profile drift).
+  again whenever the stored voiceprints change. No person gets a voiceprint from it, nor
+  while it stays auto-matched (no profile drift).
 
-Both need 30 to 60 seconds of the speaker's speech with nobody else speaking
+HEARD ONCE. Either needs the voice's own voiceprint, and each voice has it made once: by
+the labelling job (``job``), or here, and kept (``heard``). So a call does one of two things:
+
+* **compare** (``_compare``): every speaker that is due and was heard before, in up to
+  ``COMPARE_RECORDINGS`` recordings, in one transaction. No model, no audio: it also reaches
+  recordings whose audio is no longer kept;
+* **one unit** (``_run``), when nothing is left to compare: one recording whose audio is
+  still kept, with speakers that are due and were never heard, or not since their turns
+  changed. They are heard, and what is due for them is done.
+
+Both need 20 to 60 seconds of the speaker's speech with nobody else speaking
 (``voiceprints.plan``); a speaker with less gets neither. Speakers with less talk than
 that in all are not looked at. Recordings with named speakers to take come first, so
 suggestions are checked against them; then the newest recording first, as the queue
@@ -45,7 +54,8 @@ STORING. Everything a unit found is stored in one transaction, and only if the
 recording's speakers, names and turns are what they were when the unit read them: an edit
 made meanwhile wins, and the next call does the work again. A voiceprint is stored only
 for the person its speaker still has: a speaker named otherwise (or un-named) since the
-unit chose it stores nothing and is marked nothing, so it is due again.
+unit chose it stores nothing and is marked nothing, so it is due again. So does an unnamed
+one that was named, dismissed or merged since: what the user said of it stands.
 
 ORDER AND MEMORY. The step waits while a segment waits for transcription (SPK-1) and
 while a speaker job waits or runs, so the speaker step's models are released before this
@@ -79,22 +89,25 @@ from typing import Optional
 from ..db.tx import immediate_transaction
 from ..library import change_mark
 from ..settings import load_settings
-from . import auto_match, clip_job, clips, constants, embed, profile, store, suggest, voice_failures, voiceprints
+from . import (auto_match, clip_job, clips, constants, embed, heard, profile, store, suggest, voice_failures,
+               voiceprints)
 from .diarize import SessionAudio
 
 log = logging.getLogger(__name__)
 
 EMBEDDER = voiceprints.Embedder()
 TEMP_DIR = "voiceprints-tmp"
+COMPARE_RECORDINGS = 200   # as many as one transaction compares, so no writer waits long
 SETUP_RETRY_S = 600.0   # after a set-up fault the step waits this long before trying again
 _held_since: Optional[float] = None
 
+_LOST_AUDIO = ("SELECT 1 FROM segments g WHERE g.session_id = ? AND +g.status = 'transcribed' "
+               "AND (g.kept_audio_state IS NOT 'kept' OR g.kept_audio_path IS NULL) LIMIT 1")
 _CANDIDATES = (
-    "SELECT k.id, k.session_id, k.person_id, k.dismissed, m.value FROM speakers k "
+    "SELECT k.id, k.session_id, k.person_id, k.dismissed, m.value, p.speaker_id IS NOT NULL FROM speakers k "
     "JOIN sessions s ON s.id = k.session_id LEFT JOIN meta m ON m.key = ? || k.id "
+    "LEFT JOIN speaker_prints p ON p.speaker_id = k.id "
     "WHERE k.merged_into IS NULL AND k.talk_s >= ? AND s.speakers_status = 'ready' "
-    "AND NOT EXISTS (SELECT 1 FROM segments g WHERE g.session_id = s.id AND g.status = 'transcribed' "
-    "AND (g.kept_audio_state IS NOT 'kept' OR g.kept_audio_path IS NULL)) "
     "ORDER BY s.started_at DESC, s.id DESC, k.label")
 
 
@@ -127,7 +140,11 @@ def reconcile_step(ctx) -> int:
     if clipped or not _on(ctx.settings) or _labelling(conn):
         EMBEDDER.release()
         return clipped
-    unit = _next_unit(conn)
+    prints = voiceprints.key(conn, EMBEDDER.model_id)
+    ready, unheard = _due(conn, prints)
+    if ready and _compare(ctx):
+        return 1
+    unit = _next_unit(conn, unheard, prints)
     if unit is None:
         EMBEDDER.release()
         return 0
@@ -192,31 +209,69 @@ def _json_object(text) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _next_unit(conn) -> Optional[_Unit]:
+def _due(conn, prints: list) -> tuple:
+    """``(heard, unheard)``: the units of work due, newest recording first; the speakers of
+    ``heard`` with a voiceprint kept for them (``heard``), those of ``unheard`` without."""
     model = EMBEDDER.model_id
-    prints = voiceprints.key(conn, model)
     taken = voiceprints.taken_from(conn, model)
-    skip = voice_failures.UNITS.failed(conn)
-    units: dict = {}
-    for k, sid, person, dismissed, text in conn.execute(
+    due = []
+    for k, sid, person, dismissed, text, kept in conn.execute(
             _CANDIDATES, (voiceprints.MARK, constants.STORED_VOICEPRINT_MIN_S)).fetchall():
         mark = _json_object(text)
+        short = mark.get("outcome") == "short" and mark.get("rule") == constants.VOICE_RULE
         if person is not None:
             done = (mark.get("person") == person and mark.get("model") == model
-                    and mark.get("outcome") in ("taken", "short", auto_match.OUTCOME))
-            if k not in taken and not done:
-                units.setdefault(sid, _Unit(sid)).take[k] = person
-        elif not dismissed and prints[0]:
-            done = mark.get("person") is None and mark.get("model") == model and (
-                mark.get("outcome") == "short" or (mark.get("outcome") == "checked" and mark.get("prints") == prints))
-            if not done:
-                units.setdefault(sid, _Unit(sid)).check.append(k)
-    ready = [u for sid, u in units.items()
-             if not store.deleted(conn, sid) and not (sid in skip and skip[sid] == _key(conn, u, prints))]
+                    and (short or mark.get("outcome") in ("taken", auto_match.OUTCOME)))
+            if k in taken or done:
+                continue
+        elif dismissed or not prints[0] or (
+                mark.get("person") is None and mark.get("model") == model
+                and (short or (mark.get("outcome") == "checked" and mark.get("prints") == prints))):
+            continue
+        due.append((k, sid, person, kept))
+    ready = heard.load(conn, [k for k, _sid, _person, kept in due if kept], model)
+    units: tuple = ({}, {})
+    for k, sid, person, _kept in due:
+        unit = units[k not in ready].setdefault(sid, _Unit(sid))
+        if person is not None:
+            unit.take[k] = person
+        else:
+            unit.check.append(k)
+    return tuple([u for u in found.values() if not store.deleted(conn, u.session_id)] for found in units)
+
+
+def _next_unit(conn, unheard: Optional[list] = None, prints: Optional[list] = None) -> Optional[_Unit]:
+    """The next recording with speakers to hear, of the ``unheard`` that ``_due`` found
+    against ``prints`` (else found now), or None."""
+    if unheard is None or prints is None:
+        prints = voiceprints.key(conn, EMBEDDER.model_id)
+        unheard = _due(conn, prints)[1]
+    skip = voice_failures.UNITS.failed(conn)
+    ready = [u for u in unheard if conn.execute(_LOST_AUDIO, (u.session_id,)).fetchone() is None
+             and not (u.session_id in skip and skip[u.session_id] == _key(conn, u, prints))]
     unit = next((u for u in ready if u.take), None) or next(iter(ready), None)
     if unit is not None:
         unit.key = _key(conn, unit, prints)
     return unit
+
+
+def _compare(ctx) -> int:
+    """Do what is due for the speakers already heard: 1 when any was, else 0. What is due is
+    asked again with the write lock held: an edit may have come between."""
+    conn = ctx.conn
+    with immediate_transaction(conn):
+        on, auto_on = _still_on(ctx)   # with the write lock held, as in ``_store``
+        if not on:
+            return 0
+        units = _due(conn, voiceprints.key(conn, EMBEDDER.model_id))[0]
+        units = sorted(units, key=lambda u: not u.take)[:COMPARE_RECORDINGS]
+        voices = heard.load(conn, [k for u in units for k in (*u.take, *u.check)], EMBEDDER.model_id)
+        _decide(conn, units, voices, auto_on, ctx.clock().isoformat())
+        if units:
+            change_mark.bump(conn)
+    if units:
+        log.info("voiceprints: %d recording(s) compared from the voices kept", len(units))
+    return 1 if units else 0
 
 
 def _key(conn, unit: _Unit, prints: list) -> str:
@@ -291,10 +346,7 @@ def _listen(ctx, unit: _Unit) -> Optional[tuple]:
         found[k] = None
         if seconds >= constants.STORED_VOICEPRINT_MIN_S:
             parts = [_decoded(paths, work, seg, decoded).read(offset, take) for seg, offset, take in chosen]
-            wav = work / f"speaker-{k}.wav"
-            heard = voiceprints.write_speech(wav, parts)
-            found[k] = embed.voiceprint(wav, [(0.0, heard)], EMBEDDER, min_s=constants.STORED_VOICEPRINT_MIN_S)
-            wav.unlink()
+            found[k] = embed.from_parts(parts, EMBEDDER, min_s=constants.STORED_VOICEPRINT_MIN_S)
         ctx.between_units()
         if ctx.stop.is_set():
             log.info("voiceprints: recording %s left for later (the worker is stopping)", sid)
@@ -310,7 +362,7 @@ def _decoded(paths, work: Path, seg, decoded: dict) -> SessionAudio:
 
 
 def _store(ctx, unit: _Unit, found: dict, read: tuple) -> None:
-    conn, sid, model = ctx.conn, unit.session_id, EMBEDDER.model_id
+    conn, sid = ctx.conn, unit.session_id
     now = ctx.clock().isoformat()
     with immediate_transaction(conn):
         on, auto_on = _still_on(ctx)   # read with the write lock held: no switch read before it counts
@@ -320,29 +372,52 @@ def _store(ctx, unit: _Unit, found: dict, read: tuple) -> None:
         if _recording(conn, sid) != read or store.deleted(conn, sid):
             log.info("voiceprints: recording %s changed meanwhile; it is looked at again", sid)
             return
-        taken = voiceprints.taken_from(conn, model)
-        named = {k: person for k, person, _into, _dismissed in read[0]}   # read is the recording as it is now
-        marks = {}
-        for k, person in unit.take.items():
-            if named.get(k) != person:   # named otherwise since the unit chose it: due again
-                log.info("voiceprints: speaker %s changed name meanwhile; it is looked at again", k)
-                continue
-            vp = found[k]
-            if vp is not None and k not in taken:
-                conn.execute("INSERT INTO voiceprints(person_id, model, vector, source_session_id, "
-                             "source_speaker_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                             (person, model, voiceprints.to_blob(vp.vector), sid, k, now))
-            marks[k] = {"person": person, "model": model, "outcome": "short" if vp is None else "taken"}
-        key = voiceprints.key(conn, model)
-        marks.update(_check(conn, unit, found, key, profile.load(conn, model), auto_on, now))
-        voiceprints.set_marks(conn, list(marks), {k: json.dumps(v) for k, v in marks.items()})
+        # ``read`` is the recording as it is now, but an edit may have come after the unit chose
+        # its speakers and before it read the recording: those edited are due again, or no more.
+        named = {k: person for k, person, into, _dismissed in read[0] if into is None}
+        for k in [k for k, person in unit.take.items() if named.get(k) != person]:
+            log.info("voiceprints: speaker %s changed name meanwhile; it is looked at again", k)
+            del unit.take[k]
+        unnamed = {k for k, person, into, dismissed in read[0] if person is None and into is None and not dismissed}
+        for k in [k for k in unit.check if k not in unnamed]:
+            log.info("voiceprints: speaker %s was named, dismissed or merged meanwhile; that stands", k)
+            unit.check.remove(k)
+        voices = {k: found[k] for k in (*unit.take, *unit.check)}
+        for k, voice in voices.items():
+            if voice is not None:
+                heard.keep(conn, k, voice, now=now)
+        _decide(conn, [unit], voices, auto_on, now)
         change_mark.bump(conn)
     log.info("voiceprints: recording %s: %d named and %d unnamed speaker(s) looked at",
              sid, len(unit.take), len(unit.check))
 
 
+def _decide(conn, units: list, voices: dict, auto_on: bool, now: str) -> None:
+    """What is due for the speakers of ``units``, whose voiceprints are ``voices`` (None: too
+    little speech), inside the caller's transaction: first the voiceprints of people, then
+    every unnamed speaker against the profiles they make."""
+    model, marks = EMBEDDER.model_id, {}
+    for unit in units:
+        for k, person in unit.take.items():
+            voice = voices[k]
+            if voice is not None:
+                talk_s = conn.execute("SELECT talk_s FROM speakers WHERE id = ?", (k,)).fetchone()[0]
+                voiceprints.store(conn, person, k, unit.session_id, voice, talk_s=talk_s, now=now)
+            marks[k] = {"person": person, "model": model, **_outcome("short" if voice is None else "taken")}
+    key = voiceprints.key(conn, model)
+    profiles = profile.load(conn, model) if any(u.check for u in units) else {}
+    for unit in units:
+        marks.update(_check(conn, unit, voices, key, profiles, auto_on, now))
+    voiceprints.set_marks(conn, list(marks), {k: json.dumps(v) for k, v in marks.items()})
+
+
+def _outcome(outcome: str) -> dict:
+    """An outcome for a mark; "short" holds only for the rule that said it was."""
+    return {"outcome": outcome, "rule": constants.VOICE_RULE} if outcome == "short" else {"outcome": outcome}
+
+
 def _check(conn, unit: _Unit, found: dict, key: list, profiles: dict, auto_on: bool, now: str) -> dict:
-    """Match each unnamed speaker of ``unit`` with the profiles, inside ``_store``'s
+    """Match each unnamed speaker of ``unit`` with the profiles, inside the caller's
     transaction: auto-match it (``auto_match``, only while ``auto_on``) or record the
     suggestion ``suggest.choose`` makes, or none. Returns their marks, each with the
     match's diagnostics and, for one not auto-matched, the gates that failed."""
@@ -363,7 +438,7 @@ def _check(conn, unit: _Unit, found: dict, key: list, profiles: dict, auto_on: b
     for k in unit.check:
         m, v = matches.get(k), verdicts.get(k)
         if found[k] is None:
-            marks[k] = {"person": None, "model": EMBEDDER.model_id, "outcome": "short", "prints": key}
+            marks[k] = {"person": None, "model": EMBEDDER.model_id, **_outcome("short"), "prints": key}
         elif v is not None and v.auto:
             auto_match.apply(conn, k, m, now=now)
             marks[k] = auto_match.mark(m.person_id, EMBEDDER.model_id, m)

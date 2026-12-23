@@ -16,7 +16,7 @@ from typing import Optional
 
 from ..db.tx import immediate_transaction
 from ..library import change_mark
-from . import store, voiceprints
+from . import auto_match, heard, store, voiceprints
 
 log = logging.getLogger(__name__)
 
@@ -69,10 +69,12 @@ def get_or_create(conn, name: str, *, now: str) -> tuple:
     return int(pid), True
 
 
-def listing(conn) -> list:
+def listing(conn, profiles: Optional[dict] = None) -> list:
     """Every person, by name: ``id``, ``name``, ``recordings`` (how many recordings name
     one of their speakers, leaving out those in Deleted or the Trash) and ``voiceprints``
-    (how many are stored for them)."""
+    (how many are stored for them). With ``profiles`` (``profile.load``, only while names
+    are suggested), also ``maturity`` (``auto_match.maturity``) and ``profile_recordings``,
+    how many recordings their profile is made of; both None without a profile."""
     gone: dict = {}
     spoken: dict = {}
     for pid, sid in conn.execute("SELECT DISTINCT person_id, session_id FROM speakers "
@@ -81,8 +83,13 @@ def listing(conn) -> list:
             spoken[pid] = spoken.get(pid, 0) + 1
     rows = conn.execute("SELECT p.id, p.name, (SELECT COUNT(*) FROM voiceprints v WHERE v.person_id = p.id) "
                         "FROM people p ORDER BY p.name_key, p.id").fetchall()
-    return [{"id": int(r[0]), "name": r[1], "recordings": spoken.get(r[0], 0), "voiceprints": int(r[2])}
-            for r in rows]
+    out = []
+    for pid, name, prints in rows:
+        known = (profiles or {}).get(pid)
+        out.append({"id": int(pid), "name": name, "recordings": spoken.get(pid, 0), "voiceprints": int(prints),
+                    "maturity": None if known is None else auto_match.maturity(known.sessions),
+                    "profile_recordings": None if known is None else known.sessions})
+    return out
 
 
 def _known(conn, person_id) -> int:
@@ -119,6 +126,7 @@ def delete(conn, person_id) -> dict:
         named = [r[0] for r in conn.execute("SELECT id FROM speakers WHERE person_id = ?", (person_id,))]
         conn.execute("UPDATE speakers SET person_id = NULL WHERE person_id = ?", (person_id,))
         voiceprints.set_marks(conn, named, {})
+        heard.drop(conn, named)
         conn.execute("DELETE FROM speaker_suggestions WHERE person_id = ?", (person_id,))
         conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
         change_mark.bump(conn)

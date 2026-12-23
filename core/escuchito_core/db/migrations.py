@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable, Union
 
 from ..real_home_guard import STORE_SIDE_FILES, refuse_real_home, release_build
-from . import backup, migrate_v6
+from . import backup, migrate_v6, migrate_v7
 from .tx import immediate_transaction
 
 # The newest schema version this binary knows how to produce.
@@ -53,7 +53,10 @@ from .tx import immediate_transaction
 # v6 (lane L02): the 1.0.0 data model of the rebuild spec's appendix A, in db/migrate_v6,
 # after MIG-1's backup of the store and settings, in db/backup, taken under the write lock
 # of the same transaction (see _apply_version).
-SCHEMA_VERSION = 6
+#
+# v7 (2026-12-23): what each voiceprint was made from, and a voiceprint for every voice,
+# in db/migrate_v7. Additive.
+SCHEMA_VERSION = 7
 
 # The oldest ``user_version`` this binary can safely open. Bumped only on a MAJOR
 # (breaking) schema change. A store below this is refused, not migrated.
@@ -165,6 +168,12 @@ def _v6_rebuild_schema(conn: sqlite3.Connection) -> None:
     migrate_v6.apply(conn)
 
 
+def _v7_add_voice_store(conn: sqlite3.Connection) -> None:
+    """Version 7: voiceprints that carry their talk and speech, one kept for every voice, and
+    indexes on the turns (db/migrate_v7)."""
+    migrate_v7.apply(conn)
+
+
 Migration = Callable[[sqlite3.Connection], None]
 MIGRATIONS: dict[int, Migration] = {
     1: _base_schema,
@@ -173,6 +182,7 @@ MIGRATIONS: dict[int, Migration] = {
     4: _v4_add_segment_incomplete_reason,
     5: _v5_add_segment_withheld_reason,
     6: _v6_rebuild_schema,
+    7: _v7_add_voice_store,
 }
 
 # MIG-1: the store is backed up inside this version's transaction, before its step runs.

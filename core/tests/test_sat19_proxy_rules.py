@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.test_models_catalog import HF_DELIVERY
 from tests.test_run_scratch_roots import SEEDS, _fresh_seed
 from tests.test_sat19_proxy import REPO, sat19_proxy
 
@@ -86,7 +87,7 @@ class CatalogueHostsTest(unittest.TestCase):
     def test_the_allowed_hosts_are_exactly_the_catalogues(self):
         # Read from core/escuchito_core/models/catalog.json by hand: each entry's host and delivery hosts.
         self.assertEqual(sat19_proxy.catalogue_hosts(CATALOGUE),
-                         {"huggingface.co", "us.aws.cdn.hf.co", "github.com", "release-assets.githubusercontent.com"})
+                         {"huggingface.co", *HF_DELIVERY, "github.com", "release-assets.githubusercontent.com"})
 
 
 class CheckTest(unittest.TestCase):

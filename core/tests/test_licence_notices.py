@@ -68,7 +68,8 @@ class ShippedNoticesTest(unittest.TestCase):
     def test_every_component_pkg3_names_is_listed(self):
         components = {c["id"]: c for c in json.loads((LICENCES / "index.json").read_text())["components"]}
         self.assertLessEqual({"transcribe-cpp", "sherpa-onnx", "onnxruntime", "parakeet-ultra",
-                              "pyannote-segmentation-3-0", "3dspeaker-campplus"}, set(components))
+                              "pyannote-segmentation-3-0", "3dspeaker-campplus",
+                              "nemotron-3-diarization"}, set(components))
         self.assertIn("k2-fsa", components["onnxruntime"]["heading"])
         for who in ("NVIDIA", "Moondream", "handy-computer"):
             self.assertIn(who, components["parakeet-ultra"]["heading"])
@@ -85,7 +86,7 @@ class ShippedNoticesTest(unittest.TestCase):
         catalogue = {m["id"]: m for m in json.loads(CATALOGUE.read_text(encoding="utf-8"))["models"]}
         models = [c for c in json.loads((LICENCES / "index.json").read_text())["components"]
                   if c["kind"] == "model"]
-        self.assertEqual(len(models), 3)
+        self.assertEqual(len(models), 4)
         for component in models:
             with self.subTest(component["id"]):
                 self.assertFalse(component["bundled"])  # MOD-1: no model is in the app

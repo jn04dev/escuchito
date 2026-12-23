@@ -4,18 +4,18 @@
   "components": [
     {
       "id": "transcribe-cpp",
-      "name": "transcribe.cpp 0.4.2",
+      "name": "transcribe.cpp 0.6.0",
       "kind": "library",
       "bundled": true,
       "licence": "MIT",
-      "heading": "transcribe.cpp 0.4.2 (the transcribe-cpp and transcribe-cpp-native packages), Copyright (c) 2026 The transcribe.cpp authors, MIT License. It includes ggml (Copyright (c) 2023-2026 The ggml authors, MIT License), silero_vad (Copyright (c) 2020-present Silero Team, MIT License) and miniz (Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC).",
+      "heading": "transcribe.cpp 0.6.0 (the transcribe-cpp and transcribe-cpp-native packages), Copyright (c) 2026 The transcribe.cpp authors, MIT License. It includes ggml (Copyright (c) 2023-2026 The ggml authors, MIT License), silero_vad (Copyright (c) 2020-present Silero Team, MIT License) and miniz (Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC).",
       "files": [
         {
           "path": "transcribe-cpp/LICENSE",
           "sha256": "86a53633b56f6b029d3cb42158bcc7aac0cdff898aceb13e83b93e368bbc4ac6",
           "wheel": {
             "package": "transcribe-cpp-native",
-            "file": "transcribe_cpp_native-0.4.2.dist-info/licenses/LICENSE"
+            "file": "transcribe_cpp_native-0.6.0.dist-info/licenses/LICENSE"
           }
         },
         {
@@ -23,7 +23,7 @@
           "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
           "wheel": {
             "package": "transcribe-cpp-native",
-            "file": "transcribe_cpp_native-0.4.2.dist-info/licenses/ggml/LICENSE"
+            "file": "transcribe_cpp_native-0.6.0.dist-info/licenses/ggml/LICENSE"
           }
         },
         {
@@ -31,7 +31,7 @@
           "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
           "wheel": {
             "package": "transcribe-cpp-native",
-            "file": "transcribe_cpp_native-0.4.2.dist-info/licenses/src/third_party/silero_vad/LICENSE"
+            "file": "transcribe_cpp_native-0.6.0.dist-info/licenses/src/third_party/silero_vad/LICENSE"
           }
         },
         {
@@ -39,7 +39,7 @@
           "sha256": "6f20fa7672b00e2e975c291df737cf227addf3ad32e36fef3fe0f416e4664d3d",
           "wheel": {
             "package": "transcribe-cpp-native",
-            "file": "transcribe_cpp_native-0.4.2.dist-info/licenses/src/third_party/miniz/LICENSE"
+            "file": "transcribe_cpp_native-0.6.0.dist-info/licenses/src/third_party/miniz/LICENSE"
           }
         }
       ],
@@ -101,6 +101,21 @@
         {
           "path": "parakeet-ultra/NOTICE.txt",
           "sha256": "51a721c4e285ec7e6b1eb7d99277478d5eb5d56efeb20fa64818a3175082f72b"
+        }
+      ]
+    },
+    {
+      "id": "nemotron-3-diarization",
+      "name": "Nemotron 3 Diarization (speaker model)",
+      "kind": "model",
+      "bundled": false,
+      "catalogue_id": "Nemotron-3-Diarization-Q8_0",
+      "licence": "OpenMDW-1.1",
+      "heading": "Nemotron-3-Diarization by NVIDIA, GGUF conversion by handy-computer. OpenMDW License Agreement 1.1. Downloaded on request; not part of the app.",
+      "files": [
+        {
+          "path": "nemotron-3-diarization/NOTICE.txt",
+          "sha256": "f4822717a193233595e44d91e5073f07dc22e48c4c72c13e73bb972e6d566c3d"
         }
       ]
     },

@@ -5,7 +5,9 @@ every gate passes; each failed gate is recorded by name in the speaker's mark, s
 reason a voice was only suggested can be read back:
 
 * ``score``: its best person's profile score (``profile.match``) is at least
-  ``constants.AUTO_MIN_SCORE``;
+  ``constants.AUTO_MIN_SCORE``, or ``constants.AUTO_MIN_SCORE_MATURE`` when that person's
+  profile is mature (``maturity``): how alike the voices are and how well the person's
+  voice is known are weighed together (``min_score``);
 * ``margin``: that person leads the second-best by at least ``constants.AUTO_MIN_MARGIN``;
 * ``sessions``: that person's kept voiceprints come from ``constants.AUTO_MIN_SESSIONS``
   or more recordings, so a profile made from one meeting (and its one room) never
@@ -48,6 +50,20 @@ from . import constants
 from .voiceprints import MARK
 
 OUTCOME = "auto"
+NEW, GROWING, MATURE = "new", "growing", "mature"
+
+
+def maturity(recordings: int) -> str:
+    """How well a voice is known, from how many recordings its profile is made of
+    (``profile.Profile.sessions``): ``new`` names nobody by itself, ``growing`` does at
+    ``AUTO_MIN_SCORE`` and ``mature`` at ``AUTO_MIN_SCORE_MATURE``."""
+    if recordings >= constants.MATURE_RECORDINGS:
+        return MATURE
+    return GROWING if recordings >= constants.AUTO_MIN_SESSIONS else NEW
+
+
+def min_score(recordings: int) -> float:
+    return constants.AUTO_MIN_SCORE_MATURE if maturity(recordings) == MATURE else constants.AUTO_MIN_SCORE
 
 
 @dataclass(frozen=True)
@@ -62,7 +78,7 @@ def judge(match, *, talk_s: float, speech_s: float, rejected: bool, named_here: 
     # Each gate is written as "not at least", so a NaN (a degenerate embedding) or a missing
     # value fails it: the rule fails closed.
     failed = []
-    if not match.score >= constants.AUTO_MIN_SCORE:
+    if not match.score >= min_score(match.sessions):
         failed.append("score")
     if match.runner_up is not None and not match.margin >= constants.AUTO_MIN_MARGIN:
         failed.append("margin")

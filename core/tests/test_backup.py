@@ -76,7 +76,7 @@ class BackupTestCase(unittest.TestCase):
 
 class BackupTests(BackupTestCase):
     def test_the_backup_is_the_store_and_settings_before_the_migration(self):
-        self.assertEqual(self.migrate(), 6)
+        self.assertEqual(self.migrate(), migrations.SCHEMA_VERSION)
         self.assertBackupIsTheVersion5Store(self.final)
         self.assertEqual(os.listdir(self.final.parent), [backup.BACKUP_NAME])
 
@@ -96,7 +96,7 @@ class BackupTests(BackupTestCase):
         self.final.mkdir(parents=True)
         backup._copy_store(self.store, self.final / config.STORE_FILENAME)
         (self.final / "kept.txt").write_text("an earlier backup\n", encoding="utf-8")
-        self.assertEqual(self.migrate(), 6)
+        self.assertEqual(self.migrate(), migrations.SCHEMA_VERSION)
         self.assertEqual(sorted(os.listdir(self.final)), [config.STORE_FILENAME, "kept.txt"])
 
     def test_without_settings_it_copies_the_store_alone(self):
@@ -146,7 +146,7 @@ class CrashTests(BackupTestCase):
         self.assertEqual(os.listdir(self.final.parent), [backup.PARTIAL_NAME])
         with closing(read_only(self.store)) as conn:
             self.assertEqual(migrations._user_version(conn), 5)
-        self.assertEqual(self.migrate(), 6)
+        self.assertEqual(self.migrate(), migrations.SCHEMA_VERSION)
         self.assertEqual(os.listdir(self.final.parent), [backup.BACKUP_NAME])
         self.assertBackupIsTheVersion5Store(self.final)
 
@@ -162,8 +162,8 @@ class Sat17RehearsalTest(BackupTestCase):
         backup_state = {p.name: p.stat().st_mtime_ns for p in self.final.iterdir()}
         with closing(read_only(self.store)) as conn:
             self.assertEqual(migrations._user_version(conn), 5)
-        self.assertEqual(self.migrate(), 6)
-        self.assertEqual(self.migrate(), 6)
+        self.assertEqual(self.migrate(), migrations.SCHEMA_VERSION)
+        self.assertEqual(self.migrate(), migrations.SCHEMA_VERSION)
         self.assertEqual({p.name: p.stat().st_mtime_ns for p in self.final.iterdir()}, backup_state)
         with closing(read_only(self.store)) as conn:
             after = dump(conn)

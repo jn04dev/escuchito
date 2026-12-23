@@ -9,7 +9,7 @@ import unittest
 from contextlib import closing
 
 from escuchito_core import config
-from escuchito_core.db import backup
+from escuchito_core.db import backup, migrations
 from tests.test_backup_gate_inputs import BackupGateCase, entry_state
 
 PAGE = 4096
@@ -43,7 +43,7 @@ class ExistingBackupCheckTests(BackupGateCase):
             self.assertEqual(conn.execute("PRAGMA journal_mode = WAL").fetchone()[0], "wal")
         kept = entry_state(self.final)
         self.assertEqual(sorted(os.listdir(self.final)), [config.STORE_FILENAME])
-        self.assertEqual(self.migrate(), 6)   # the copy is a sound version 5 store: kept
+        self.assertEqual(self.migrate(), migrations.SCHEMA_VERSION)   # the copy is a sound version 5 store: kept
         self.assertEqual(entry_state(self.final), kept)
 
 

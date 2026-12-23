@@ -6,8 +6,10 @@
 // (`people.delete`; the window's speaker Undo ends with it, taken or refused, as the core's
 // does). "Delete all saved voices" asks first too, and keeps the people
 // (`people.delete_voiceprints` with `confirm: true`), and once the core takes it, the window's
-// speaker Undo ends with the core's (speakers.js `undoEnded`). The list is asked again when the library
-// changes (an edit in the reader adds or renames a person). A voiceprint never reaches the page.
+// speaker Undo ends with the core's (speakers.js `undoEnded`). It counts every saved voice, those
+// without a name too, which are nobody's in the list (`saved_voices` of `people.list`). The list
+// is asked again when the library changes (an edit in the reader adds or renames a person). A
+// voiceprint never reaches the page.
 import { reasonOf, settingRow } from './form.js';
 import { undoEnded } from '../speakers/speakers.js';
 
@@ -15,6 +17,7 @@ export function mountPeople(body, ctx) {
   const { app, t, h } = ctx;
   let alive = true;
   let people = [];
+  let savedVoices = 0;
 
   const list = h('ul', { class: 'people' });
   const peopleRow = settingRow(ctx, { key: 'people', group: true, label: t('people'), help: t('peopleHelp'), control: list });
@@ -25,17 +28,26 @@ export function mountPeople(body, ctx) {
   const voiceCount = n => (n === 0 ? t('voicesNone') : n === 1 ? t('voicesOne') : t('voicesMany', { count: n }));
   const recordingCount = n => (n === 1 ? t('recordingsOne') : t('recordingsMany', { count: n }));
 
+  // How well the voice is known (auto_match.maturity), which decides whether it can be named by
+  // itself; the core says nothing while names are not suggested, or without a saved voice.
+  function known(one) {
+    const count = one.profile_recordings;
+    const text = one.maturity === 'mature' ? t('voiceMature', { count }) : one.maturity === 'growing' ? t('voiceGrowing', { count })
+      : one.maturity === 'new' ? t('voiceNew') : null;
+    return text && h('p', { class: 'person-facts', dataset: { maturity: one.maturity } }, text);
+  }
+
   function draw() {
     list.replaceChildren(...(people.length ? people.map(one => h('li', { class: 'person', dataset: { person: String(one.id) } },
       h('div', { class: 'person-text' }, h('p', { class: 'person-name' }, one.name),
-        h('p', { class: 'person-facts' }, `${recordingCount(one.recordings)} · ${voiceCount(one.voiceprints)}`)),
+        h('p', { class: 'person-facts' }, `${recordingCount(one.recordings)} · ${voiceCount(one.voiceprints)}`),
+        known(one)),
       h('div', { class: 'person-actions' },
         h('button', { type: 'button', class: 'button', dataset: { action: 'person-rename' }, 'aria-label': t('renameNamed', { name: one.name }), on: { click: () => rename(one) } }, t('rename')),
         h('button', { type: 'button', class: 'button', dataset: { action: 'person-delete' }, 'aria-label': t('deleteNamed', { name: one.name }), on: { click: () => remove(one) } }, t('delete')))))
       : [h('li', { class: 'people-empty' }, t('peopleEmpty'))]));
-    const total = people.reduce((sum, one) => sum + (one.voiceprints ?? 0), 0);
-    saved.replaceChildren(total ? (total === 1 ? t('savedVoicesOne') : t('savedVoicesMany', { count: total })) : t('savedVoicesNone'));
-    deleteAll.disabled = total === 0;
+    saved.replaceChildren(savedVoices ? (savedVoices === 1 ? t('savedVoicesOne') : t('savedVoicesMany', { count: savedVoices })) : t('savedVoicesNone'));
+    deleteAll.disabled = savedVoices === 0;
   }
 
   async function load() {
@@ -47,6 +59,7 @@ export function mountPeople(body, ctx) {
     }
     if (!alive) return;
     people = answer.people ?? [];
+    savedVoices = answer.saved_voices ?? 0;
     draw();
   }
 
@@ -97,9 +110,8 @@ export function mountPeople(body, ctx) {
   }
 
   deleteAll.addEventListener('click', () => {
-    const total = people.reduce((sum, one) => sum + (one.voiceprints ?? 0), 0);
     app.sheet({
-      title: total === 1 ? t('deleteVoiceprintsTitleOne') : t('deleteVoiceprintsTitle', { count: total }),
+      title: savedVoices === 1 ? t('deleteVoiceprintsTitleOne') : t('deleteVoiceprintsTitle', { count: savedVoices }),
       body: t('deleteVoiceprintsBody'),
       actions: [{ id: 'cancel', label: t('cancel') }, { id: 'delete', label: t('deleteVoiceprints'), kind: 'danger' }],
       onAction: async id => {

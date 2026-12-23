@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 SPEECH_MODEL_ID = "parakeet-ultra-Q8_0"
 # The speaker models' ids (SPK-14, MOD-7), for the speaker lanes' calls to ``resolve``.
 # Every id is the file's name without its extension, as ENG-8 records the speech model.
+DIARIZATION_MODEL_ID = "Nemotron-3-Diarization-Q8_0"
 SEGMENTATION_MODEL_ID = "sherpa-onnx-pyannote-segmentation-3-0"
 VOICEPRINT_MODEL_ID = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced"
 
@@ -73,7 +74,7 @@ def catalogue() -> dict:
 # it is an archive to extract.
 NINE_FIELDS = ("host", "delivery_hosts", "repository", "file", "size", "sha256", "licence",
                "notice", "archive")
-KINDS = ("speech", "segmentation", "voiceprint")
+KINDS = ("speech", "diarization", "segmentation", "voiceprint")
 # Plain http is allowed to loopback only, which is where the lane's tests serve stand-ins.
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")

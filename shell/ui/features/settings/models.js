@@ -2,6 +2,8 @@
 // model step both show this list. Each model says whether it is installed and where it was
 // found (Escuchito's own folder, or the shared Hugging Face cache, read only: MOD-3), or why the
 // core refused the file it found (SAT-7), with its size and licence. There is no picker (C6).
+// Two models label who speaks when: Nemotron 3 (kind `diarization`) is marked Recommended, and
+// while only the backup is installed its row says that the backup does the work.
 //
 // A download starts only from the user (MOD-5): Download opens a sheet with the model's licence
 // notice (PKG-3, SAT-30) and, under it, the licence text the app ships for it (the files the
@@ -34,7 +36,10 @@ export function mountModels(host, ctx) {
   const ended = new Map();
   let alive = true;
 
-  const kind = model => (model.kind === 'speech' ? t('kindSpeech') : model.kind === 'segmentation' ? t('kindSegmentation') : t('kindVoiceprint'));
+  const kind = model => (model.kind === 'speech' ? t('kindSpeech') : model.kind === 'diarization' ? t('kindDiarization') : model.kind === 'segmentation' ? t('kindSegmentation') : t('kindVoiceprint'));
+
+  const recommended = model => model.kind === 'diarization';
+  const backup = () => answer.models.some(model => model.kind === 'segmentation' && model.installed);
 
   function stateLine(model) {
     const job = jobs.get(model.id);
@@ -53,7 +58,7 @@ export function mountModels(host, ctx) {
     }
     const lines = [];
     if (model.problem) lines.push(h('p', { class: 'model-state model-problem' }, app.icon('warning'), h('span', { class: 'model-state-text' }, t('modelRefused', { problem: model.problem }))));
-    else lines.push(h('p', { class: 'model-state' }, t('modelNotInstalled')));
+    else lines.push(h('p', { class: 'model-state' }, recommended(model) && backup() ? t('modelRecommendedMissing') : t('modelNotInstalled')));
     if (failures.has(model.id)) lines.push(h('p', { class: 'model-state model-problem' }, t('modelFailed', { reason: failures.get(model.id) })));
     if (model.downloaded > 0) lines.push(h('p', { class: 'model-state' }, t('modelPartial', { done: bytes(model.downloaded, locale), total: bytes(model.size, locale) })));
     return lines;
@@ -75,7 +80,7 @@ export function mountModels(host, ctx) {
     folder.replaceChildren(t('modelsFolder', { folder: answer.folder }));
     list.replaceChildren(...answer.models.map(model => h('li', { class: 'model', dataset: { model: model.id } },
       h('div', { class: 'model-head' },
-        h('div', { class: 'model-title' }, h('p', { class: 'model-name' }, model.name),
+        h('div', { class: 'model-title' }, h('p', { class: 'model-name' }, model.name, recommended(model) ? h('span', { class: 'model-recommended' }, t('modelRecommended')) : null),
           h('p', { class: 'model-facts' }, t('modelFacts', { kind: kind(model), size: bytes(model.size, locale), licence: model.licence }))),
         action(model)),
       stateLine(model))));

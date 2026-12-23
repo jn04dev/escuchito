@@ -14,6 +14,7 @@ from escuchito_core.settings import Settings, save_settings, validate
 from escuchito_core.speakers import auto_match, constants, people, profile, voice_job, voiceprints
 
 from tests._voices_fakes import VoiceJobTestCase
+from tests.test_speakers_voice_job_safety import OnLoad
 
 
 def match(score=0.95, margin=0.5, sessions=3, runner_up=2, person=1):
@@ -30,6 +31,17 @@ class RuleTests(unittest.TestCase):
     def test_the_measured_values(self):
         self.assertEqual((constants.AUTO_MIN_SCORE, constants.AUTO_MIN_MARGIN, constants.AUTO_MIN_SESSIONS,
                           constants.AUTO_MIN_TALK_S, constants.AUTO_MIN_SPEECH_S), (0.88, 0.15, 3, 60.0, 30.0))
+        self.assertEqual((constants.AUTO_MIN_SCORE_MATURE, constants.MATURE_RECORDINGS), (0.86, 10))
+
+    def test_the_score_needed_and_how_well_the_voice_is_known_are_weighed_together(self):
+        self.assertEqual([auto_match.maturity(n) for n in (0, 1, 2, 3, 9, 10, 40)],
+                         ["new", "new", "new", "growing", "growing", "mature", "mature"])
+        for score, sessions, named in ((0.99, 1, False), (0.99, 2, False), (0.87, 9, False), (0.88, 9, True),
+                                       (0.87, 10, True), (0.86, 10, True), (0.859, 10, False)):
+            with self.subTest(score=score, sessions=sessions):
+                self.assertIs(judge(match(score=score, sessions=sessions)).auto, named)
+        # A mature profile lowers the score alone: every other gate stays.
+        self.assertEqual(judge(match(score=0.87, sessions=10, margin=0.14)).failed, ("margin",))
 
     def test_every_gate_passing_is_an_auto_match(self):
         self.assertEqual(judge(), auto_match.Verdict(True, ()))
@@ -112,6 +124,47 @@ class AutoMatchTestCase(VoiceJobTestCase):
 
     def shown_auto(self) -> dict:
         return {s["id"]: s["auto"] for s in body.speakers_of(self.conn, [self.sid])[self.sid].listed}
+
+
+class EditedMeanwhileTests(AutoMatchTestCase):
+    """The user edits an unnamed voice after the step chose it and before the step reads the
+    recording: the edit stands, though the voice is a sure match for Person A."""
+
+    def edited(self, method, params=lambda case: {}):
+        self.sid, (self.same, self.other) = self.labelled([[(0, 70)], (1, [(70, 110)])], kept=True)
+        hook = OnLoad(self.embedder, lambda: self.call(method, {"speaker_id": self.same, **params(self)}))
+        self.assertEqual(self.step(), 1)
+        self.assertTrue(hook.done)
+        self.assertNotIn(self.same, [k for k, _person, _state in self.suggestions()])
+        self.assertEqual(self.mark(self.same), {})
+        self.assertEqual(self.kept(self.same), 0)
+        self.assertEqual(self.kept(self.other), 1)   # the voice nobody touched is still looked at
+
+    def kept(self, speaker_id) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM speaker_prints WHERE speaker_id = ?",
+                                 (speaker_id,)).fetchone()[0]
+
+    def test_a_name_the_user_gives_is_not_overwritten(self):
+        self.edited("speakers.name", lambda case: {"name": "Person B"})
+        b = self.speaker(self.same)["person_id"]
+        self.assertNotIn(b, (None, self.a))
+        self.run_steps()   # it is due again, as a named one
+        self.assertEqual(self.speaker(self.same)["person_id"], b)
+        self.assertIn((b, self.same), [(p["person_id"], p["source_speaker_id"]) for p in self.prints()])
+
+    def test_a_dismissed_voice_stays_dismissed_and_unnamed(self):
+        self.edited("speakers.dismiss")
+        self.run_steps()
+        row = self.speaker(self.same)
+        self.assertEqual((row["person_id"], row["dismissed"]), (None, 1))
+        self.assertEqual(self.kept(self.same), 0)
+
+    def test_a_voice_merged_into_another_is_not_looked_at_by_itself(self):
+        self.edited("speakers.merge", lambda case: {"into_speaker_id": case.other})
+        self.run_steps()
+        row, into = self.speaker(self.same), self.speaker(self.other)
+        self.assertEqual((row["person_id"], row["merged_into"]), (into["person_id"], self.other))
+        self.assertEqual((self.mark(self.same), self.kept(self.same)), ({}, 0))
 
 
 class AutoMatchTests(AutoMatchTestCase):

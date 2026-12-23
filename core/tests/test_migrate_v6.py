@@ -129,20 +129,21 @@ class SchemaV6Tests(StoreTestCase):
         self.assertEqual(conn.execute("SELECT count(*) FROM t WHERE t MATCH 'manana'").fetchone()[0], 1)
 
     def test_versions(self):
-        self.assertEqual((migrations.SCHEMA_VERSION, migrations.READ_FLOOR), (6, 1))
+        self.assertEqual((migrations.SCHEMA_VERSION, migrations.READ_FLOOR), (7, 1))
 
     def test_a_fresh_store_and_a_migrated_store_carry_appendix_a(self):
         fresh = migrations.open_db(self.root / "fresh.sqlite3")
         self.addCleanup(fresh.close)
         for conn in (fresh, self.open()):
-            self.assertEqual(migrations._user_version(conn), 6)
+            self.assertEqual(migrations._user_version(conn), migrations.SCHEMA_VERSION)
             for table, wanted in (("segments", SEGMENT_COLUMNS), ("sessions", SESSION_COLUMNS)):
                 have = {r[1]: (r[2], r[3], r[4]) for r in conn.execute(f"PRAGMA table_info({table})")}
                 for name, shape in wanted.items():
                     self.assertEqual(have.get(name), shape, (table, name))
             for table, columns in NEW_TABLES.items():
                 have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
-                self.assertEqual(have, columns, table)
+                later = {"talk_s", "speech_s"} if table == "voiceprints" else set()   # version 7's
+                self.assertEqual(have - later, columns, table)
             sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'lines_fts'").fetchone()[0]
             self.assertIn("fts5", sql)
             self.assertIn("remove_diacritics 2", sql)
@@ -211,7 +212,7 @@ class MigrationTests(StoreTestCase):
         conn = self.open()
         with mock.patch.object(migrate_v6, "apply", side_effect=AssertionError("replayed")):
             migrations._apply_version(conn, 6)
-        self.assertEqual(migrations._user_version(conn), 6)
+        self.assertEqual(migrations._user_version(conn), migrations.SCHEMA_VERSION)
 
     def test_the_schema_step_is_one_transaction(self):
         conn = migrations.connect(self.store)
@@ -223,14 +224,14 @@ class MigrationTests(StoreTestCase):
         self.assertFalse(cols & set(SEGMENT_COLUMNS))
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
         self.assertFalse(tables & set(NEW_TABLES))
-        self.assertEqual(migrations.migrate(conn), 6)
+        self.assertEqual(migrations.migrate(conn), migrations.SCHEMA_VERSION)
 
     def test_a_version_5_binary_tolerates_the_migrated_store(self):
         self.open().close()
         with mock.patch.object(migrations, "SCHEMA_VERSION", 5):
             conn = migrations.open_db(self.store)
         self.addCleanup(conn.close)
-        self.assertEqual(migrations._user_version(conn), 6)
+        self.assertEqual(migrations._user_version(conn), migrations.SCHEMA_VERSION)
 
 
 if __name__ == "__main__":

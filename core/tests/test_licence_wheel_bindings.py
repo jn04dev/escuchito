@@ -22,7 +22,7 @@ from tests.test_licence_notices import LICENCES, ScratchCopy, notices
 from tests.test_licence_wheels import RECORDS, record_of
 from tests.test_run_scratch_roots import SEEDS, _fresh_seed
 
-TCPP, SHERPA = "transcribe_cpp_native-0.4.2.dist-info/licenses/", "sherpa_onnx-2.0.1.dist-info/licenses/LICENSE"
+TCPP, SHERPA = "transcribe_cpp_native-0.6.0.dist-info/licenses/", "sherpa_onnx-2.0.1.dist-info/licenses/LICENSE"
 NUMPY = "numpy-2.4.6.dist-info/licenses/"
 BOUND = {
     "transcribe-cpp/LICENSE": ("transcribe-cpp-native", TCPP + "LICENSE"),

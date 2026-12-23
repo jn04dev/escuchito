@@ -39,7 +39,7 @@ async function openHeld(options = {}, hash = '#/settings/transcription') {
 
 test('every catalogue model shows, installed or not, with where it was found, its size and licence (MOD-4)', async () => {
   const { doc } = await startInFakeWindow({ hash: '#/settings/transcription', overrides: { settings } });
-  assert.deepEqual([...doc.querySelectorAll('[data-model]')].map(node => node.dataset.model), [SPEECH, 'sherpa-onnx-pyannote-segmentation-3-0', VOICES]);
+  assert.deepEqual([...doc.querySelectorAll('[data-model]')].map(node => node.dataset.model), [SPEECH, 'Nemotron-3-Diarization-Q8_0', 'sherpa-onnx-pyannote-segmentation-3-0', VOICES]);
   assert.match(words(row(doc, SPEECH)), /Parakeet Ultra \(Q8_0\)/);
   assert.match(words(row(doc, SPEECH)), /Speech model/);
   assert.match(words(row(doc, SPEECH)), /Installed in Escuchito's models folder/);
@@ -52,6 +52,30 @@ test('every catalogue model shows, installed or not, with where it was found, it
   assert.match(words(doc.querySelector('.models-folder')), /\/fake-core\/models/);
   // No picker: one speech model (C6).
   assert.equal(doc.querySelector('.settings-section select') === null, true);
+});
+
+test('Nemotron 3 is the one marked Recommended, and says what the backup does until it is installed', async () => {
+  const LABELS = 'Nemotron-3-Diarization-Q8_0';
+  const { doc, core, settle } = await openHeld();
+  assert.deepEqual([...doc.querySelectorAll('.model-recommended')].map(words), ['Recommended']);
+  assert.equal(words(row(doc, LABELS).querySelector('.model-recommended')), 'Recommended');
+  assert.match(words(row(doc, LABELS)), /Not installed\. Until it is, the backup model labels who spoke, less accurately\./);
+  assert.ok(row(doc, LABELS).querySelector('[data-action="model-download"]'));
+  press(doc, LABELS, 'model-download');
+  await settle();
+  assert.match(words(sheet(doc)), /Nemotron 3 Diarization/);
+  assert.equal((await core.call('models.list')).models[1].installed, false);   // the sheet's Download starts it
+});
+
+test('with no backup installed either, the recommended model says only that it is not installed', async () => {
+  const none = inner => ({ ...inner, call: async (method, params) => {
+    const answer = await inner.call(method, params);
+    if (method === 'models.list') answer.models = answer.models.map(m => ({ ...m, installed: false }));
+    return answer;
+  } });
+  const { doc } = await startInFakeWindow({ hash: '#/settings/transcription', overrides: { settings }, wrap: none });
+  assert.doesNotMatch(words(row(doc, 'Nemotron-3-Diarization-Q8_0')), /backup/);
+  assert.match(words(row(doc, 'Nemotron-3-Diarization-Q8_0')), /Recommended.*Not installed/);
 });
 
 test('a model found in the shared cache says so, read only (MOD-3)', async () => {
@@ -308,7 +332,7 @@ test('a file the core refused says why, and a fresh download is offered (SAT-7)'
 test('a download that stopped part way says how much is kept, and offers to resume (MOD-4)', async () => {
   const partial = inner => ({ ...inner, call: async (method, params) => {
     const answer = await inner.call(method, params);
-    if (method === 'models.list') answer.models[2] = { ...answer.models[2], downloaded: 7_000_000 };
+    if (method === 'models.list') answer.models = answer.models.map(m => (m.id === VOICES ? { ...m, downloaded: 7_000_000 } : m));
     return answer;
   } });
   const { doc } = await startInFakeWindow({ hash: '#/settings/transcription', overrides: { settings }, wrap: partial });
@@ -330,7 +354,7 @@ test('the model step for first-run setup lists the models with the same download
   doc.body.append(host);
   const step = settings.mountModelStep(host, app);
   await held.settle();
-  assert.deepEqual([...host.querySelectorAll('[data-model]')].map(node => node.dataset.model), [SPEECH, 'sherpa-onnx-pyannote-segmentation-3-0', VOICES]);
+  assert.deepEqual([...host.querySelectorAll('[data-model]')].map(node => node.dataset.model), [SPEECH, 'Nemotron-3-Diarization-Q8_0', 'sherpa-onnx-pyannote-segmentation-3-0', VOICES]);
   assert.match(words(host.querySelector(`[data-model="${SPEECH}"]`)), /Not installed/);
   host.querySelector(`[data-model="${SPEECH}"] [data-action="model-download"]`).click();
   await held.settle();

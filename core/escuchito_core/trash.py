@@ -251,6 +251,8 @@ def _trash_one(conn, paths, ident, now, mover):
             _save(conn, ident, data)
             # A crash before commit leaves an absent planned source, never a new
             # path candidate. Persist completed files even if a later move fails.
+        from .speakers import heard
+        heard.drop_recording(conn, ident)   # nothing is compared for a recording in the Trash
         data["trashed_at"] = now.isoformat()
         data.pop("trash_error", None)
         _save(conn, ident, data)

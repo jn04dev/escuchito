@@ -49,18 +49,23 @@ def _route_native_log(level: int, message: str) -> None:
     _native.log(_last_level, "%s", message.rstrip("\n"))
 
 
+def route_native_log(transcribe_cpp) -> None:
+    """Send the package's own log to ours: once per process, before the first model, as the
+    package asks. About 50 lines of Metal start-up still reach stderr before any callback
+    can run."""
+    global _log_routed_for
+    if _log_routed_for is not transcribe_cpp:
+        transcribe_cpp.set_log_callback(_route_native_log)
+        _log_routed_for = transcribe_cpp
+
+
 class _Engine:
     """One loaded model and its session: every call into ``transcribe_cpp``."""
 
     def __init__(self, model_path: Path):
-        global _log_routed_for
         import transcribe_cpp
 
-        if _log_routed_for is not transcribe_cpp:
-            # Once per process, before the first model, as the package asks. About 50
-            # lines of Metal start-up still reach stderr before any callback can run.
-            transcribe_cpp.set_log_callback(_route_native_log)
-            _log_routed_for = transcribe_cpp
+        route_native_log(transcribe_cpp)
         self._tc = transcribe_cpp
         self._model = transcribe_cpp.Model(str(model_path))
         try:

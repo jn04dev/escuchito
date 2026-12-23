@@ -29,7 +29,7 @@ package_core = _load()
 # sub-packages): written out here, not read from the files, so the test fails if a pin
 # moves without this test moving with it.
 EXPECTED_PINS = {
-    "transcribe-cpp": "0.4.2", "transcribe-cpp-native": "0.4.2", "sherpa-onnx": "2.0.1",
+    "transcribe-cpp": "0.6.0", "transcribe-cpp-native": "0.6.0", "sherpa-onnx": "2.0.1",
     "sherpa-onnx-core": "2.0.1", "numpy": "2.4.6", "bleak": "3.0.2", "sounddevice": "0.5.5",
     "pyobjc-core": "12.2.1", "pyobjc-framework-cocoa": "12.2.1", "pyobjc-framework-corebluetooth": "12.2.1",
     "pyobjc-framework-libdispatch": "12.2.1", "cffi": "2.1.0", "pycparser": "3.0",

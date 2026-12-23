@@ -9,6 +9,9 @@ from escuchito_core import review, trash
 from tests._voices_fakes import VoicesTestCase
 
 
+NO_PROFILE = {"maturity": None, "profile_recordings": None}   # no name is suggested: none is made
+
+
 class PeopleTests(VoicesTestCase):
     def setUp(self):
         super().setUp()
@@ -26,8 +29,16 @@ class PeopleTests(VoicesTestCase):
         _other, (elsewhere,) = self.labelled([[(0, 10)]])
         self.call("speakers.name", {"speaker_id": elsewhere, "person_id": self.a})
         self.assertEqual(self.people(), [
-            {"id": self.a, "name": "Person A", "recordings": 2, "voiceprints": 1},
-            {"id": self.b, "name": "Person B", "recordings": 1, "voiceprints": 1}])
+            {"id": self.a, "name": "Person A", "recordings": 2, "voiceprints": 1, **NO_PROFILE},
+            {"id": self.b, "name": "Person B", "recordings": 1, "voiceprints": 1, **NO_PROFILE}])
+
+    def test_the_list_says_how_well_each_voice_is_known_while_names_are_suggested(self):
+        self.switch(True)
+        for n in range(9):
+            _sid, (again,) = self.labelled([[(0, 40)]])
+            self.stored_print(self.a, again)
+        got = {p["name"]: (p["maturity"], p["profile_recordings"]) for p in self.people()}
+        self.assertEqual(got, {"Person A": ("mature", 10), "Person B": ("new", 1)})
 
     def test_renaming_a_person_renames_their_speakers_and_keeps_their_voiceprints(self):
         self.assertEqual(self.call("people.rename", {"person_id": self.a, "name": "Person C"}),

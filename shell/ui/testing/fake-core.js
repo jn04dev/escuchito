@@ -46,7 +46,7 @@ export const SETTINGS = Object.freeze({
   auto_update_when_idle: true,
 });
 
-export function createFakeCore({ settings: given = {}, state = [], empty = false, handlers: overrides = {}, schedule = (fn, ms) => setTimeout(fn, ms) } = {}) {
+export function createFakeCore({ settings: given = {}, state = [], empty = false, unnamedVoices = 0, handlers: overrides = {}, schedule = (fn, ms) => setTimeout(fn, ms) } = {}) {
   for (const name of state) if (!STATES.includes(name)) throw new Error(`unknown fake core state: ${name}`);
   const flags = new Set(state);
   const subscribers = new Map(PUSHES.map(name => [name, new Set()]));
@@ -81,7 +81,7 @@ export function createFakeCore({ settings: given = {}, state = [], empty = false
     },
   };
 
-  const data = createLibrary({ empty });
+  const data = { ...createLibrary({ empty }), unnamed_voices: unnamedVoices };   // see fake-speakers.js
   const app = appCore({ flags, settings: () => settings, setSettings: next => { settings = next; }, push, jobs, schedule, now: NOW, today: TODAY, pendant: PENDANT, version: VERSION });
   const library = createLibraryService({ data, settings: () => settings, push, jobs, enqueue: app.enqueue });
   app.attach({ data, deletedCount: library.deletedCount, stop: () => stop() });

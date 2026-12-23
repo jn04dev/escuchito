@@ -5,7 +5,7 @@ A stored voiceprint belongs to a person, not to a recording: it outlives the rec
 and the audio it was taken from (C2a). It records the model that made it and the
 speaker it was taken from (``source_speaker_id``), so that removing or changing that
 speaker's name removes it (C2b). Its vector is the unit-length float32 voiceprint of
-``embed.voiceprint``, stored as little-endian bytes. No vector ever leaves the core.
+``embed.from_parts``, stored as little-endian bytes. No vector ever leaves the core.
 
 THE PROGRESS MARKS (the card: "its progress mark lives in ``meta``"). The worker's
 voiceprint step (``voice_job``) keeps one mark per speaker it has looked at, under
@@ -14,19 +14,18 @@ voiceprints. A speaker edit clears the marks of the speakers it changed, so the 
 looks at them again (``edits``).
 
 THE SPEECH A VOICEPRINT IS MADE FROM (spec section 2). Whether stored for a person or
-computed for a suggestion: 30 to 60 seconds of the speaker's speech with nobody else
-speaking (``plan``), read from the recording's kept audio (SPK-15), and made by lane
-L11's ``embed.voiceprint`` with the 3D-Speaker model (``Embedder``).
+computed for a suggestion: 20 to 60 seconds of the speaker's speech with nobody else
+speaking (``plan``), read from the recording's kept audio (SPK-15), and made by
+``embed.from_parts`` with the 3D-Speaker model (``Embedder``). A voice's own voiceprint,
+named or not, is kept apart from these (``heard``).
 """
 from __future__ import annotations
 
-import wave
-from pathlib import Path
 from typing import Iterable
 
 import numpy as np
 
-from . import constants, embed
+from . import constants, embed, heard
 
 MARK = "speakers.voice."
 RATE = constants.SAMPLE_RATE
@@ -51,39 +50,84 @@ def set_marks(conn, speaker_ids: Iterable[int], values: dict) -> None:
                      [(MARK + str(k), v) for k, v in values.items() if int(k) in ids])
 
 
-_COLUMNS = ("id", "person_id", "model", "vector", "source_session_id", "source_speaker_id", "created_at")
+_COLUMNS = ("id", "person_id", "model", "vector", "source_session_id", "source_speaker_id", "created_at", "talk_s",
+            "speech_s")
 
 
-def drop_from(conn, speaker_ids: Iterable[int], *, after_id: int = 0) -> list:
-    """Remove the voiceprints taken from ``speaker_ids`` (only those stored after row
-    ``after_id``, when given); returns the removed rows."""
+def taken_rows(conn, speaker_ids: Iterable[int]) -> list:
+    """The voiceprint rows taken from ``speaker_ids``, oldest first."""
     ids = [int(k) for k in speaker_ids]
     if not ids:
         return []
-    where = f"source_speaker_id IN ({','.join('?' * len(ids))}) AND id > ?"
-    rows = [dict(zip(_COLUMNS, r)) for r in conn.execute(
-        f"SELECT {', '.join(_COLUMNS)} FROM voiceprints WHERE {where} ORDER BY id", [*ids, after_id])]
-    conn.execute(f"DELETE FROM voiceprints WHERE {where}", [*ids, after_id])
-    return rows
+    return [dict(zip(_COLUMNS, r)) for r in conn.execute(
+        f"SELECT {', '.join(_COLUMNS)} FROM voiceprints WHERE source_speaker_id IN ({','.join('?' * len(ids))}) "
+        "ORDER BY id", ids)]
 
 
-def last_id(conn) -> int:
-    """The newest voiceprint row's id (rows are never renumbered), or 0."""
-    return int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM voiceprints").fetchone()[0])
+def drop_from(conn, speaker_ids: Iterable[int]) -> int:
+    """Remove the voiceprints taken from ``speaker_ids``; returns how many."""
+    ids = [int(k) for k in speaker_ids]
+    if not ids:
+        return 0
+    return conn.execute(f"DELETE FROM voiceprints WHERE source_speaker_id IN ({','.join('?' * len(ids))})",
+                        ids).rowcount
+
+
+def store(conn, person_id: int, speaker_id: int, session_id: int, voice, *, talk_s: float, now: str) -> None:
+    """Store ``voice`` (``embed.Voiceprint``) as the one voiceprint ``person_id`` has from
+    ``speaker_id``, in place of one made from the turns the speaker had before. The same one
+    again changes nothing, so no voice is compared again for it."""
+    blob = to_blob(voice.vector)
+    rows = [r for r in taken_rows(conn, [speaker_id]) if r["model"] == voice.model]
+    if len(rows) == 1 and (rows[0]["person_id"], rows[0]["vector"]) == (person_id, blob):
+        conn.execute("UPDATE voiceprints SET talk_s = ?, speech_s = ? WHERE id = ?",
+                     (talk_s, voice.seconds, rows[0]["id"]))
+        return
+    conn.executemany("DELETE FROM voiceprints WHERE id = ?", [(r["id"],) for r in rows])
+    conn.execute("INSERT INTO voiceprints(person_id, model, vector, source_session_id, source_speaker_id, "
+                 "created_at, talk_s, speech_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (person_id, voice.model, blob, session_id, speaker_id, now, talk_s, voice.seconds))
+
+
+def rehome(conn, speaker_ids: Iterable[int], into_id: int) -> None:
+    """Speakers merged into ``into_id``: it holds one voiceprint for them all, the one made
+    from the most speech (then the most talk, then the newest). The worker's step takes a new
+    one from all their speech while the audio is kept."""
+    rows = taken_rows(conn, [*speaker_ids, into_id])
+    for model in {r["model"] for r in rows}:
+        one, *others = sorted((r for r in rows if r["model"] == model), reverse=True,
+                              key=lambda r: (r["speech_s"] or 0.0, r["talk_s"] or 0.0, r["id"]))
+        conn.executemany("DELETE FROM voiceprints WHERE id = ?", [(r["id"],) for r in others])
+        conn.execute("UPDATE voiceprints SET source_speaker_id = ? WHERE id = ?", (into_id, one["id"]))
 
 
 def restore(conn, rows: list) -> None:
-    """Put back rows ``drop_from`` removed, with their own ids."""
+    """Put back rows as ``taken_rows`` read them, with their own ids."""
     conn.executemany(f"INSERT INTO voiceprints({', '.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))})",
                      [tuple(r[c] for c in _COLUMNS) for r in rows])
+
+
+def saved_count(conn) -> int:
+    """How many voices are saved, those with no name too: what "Delete all saved voices"
+    deletes, each voice once. A voice taken for a person has a row of its own beside theirs
+    (``heard``), which is not counted again; one with no such person's row, unnamed or
+    auto-matched, is. 0 only when neither table has a row."""
+    return conn.execute(
+        "SELECT (SELECT COUNT(*) FROM voiceprints) + (SELECT COUNT(*) FROM speaker_prints WHERE speaker_id "
+        "NOT IN (SELECT source_speaker_id FROM voiceprints WHERE source_speaker_id IS NOT NULL))").fetchone()[0]
 
 
 def delete_all(conn) -> int:
     """"Delete all saved voices" (SPK-16): every stored voiceprint goes, and every
     suggestion still offered (each was made from them). What **Not them** said stays, and
-    so do the marks of speakers already taken from, so the step does not take them again."""
+    so do the marks of speakers already taken from, so the step does not take them again. The
+    voiceprints of the voices with no name (``heard``) go too. Returns how many voices were
+    saved (``saved_count``)."""
+    gone = saved_count(conn)
     conn.execute("DELETE FROM speaker_suggestions WHERE state = 'offered'")
-    return conn.execute("DELETE FROM voiceprints").rowcount
+    heard.drop_all(conn)
+    conn.execute("DELETE FROM voiceprints")
+    return gone
 
 
 def to_blob(vector) -> bytes:
@@ -91,18 +135,19 @@ def to_blob(vector) -> bytes:
 
 
 def key(conn, model: str) -> list:
-    """``[count, newest id]`` of the stored voiceprints of ``model``: it changes whenever
-    one is stored or removed (ids are never reused), so a suggestion checked against an
-    older key is checked again."""
+    """``[count, newest id, rule]`` of the stored voiceprints of ``model``: it changes whenever
+    one is stored or removed (ids are never reused), and with an app whose rules are others
+    (``constants.VOICE_RULE``), so a suggestion checked against an older key is checked again."""
     row = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM voiceprints WHERE model = ?", (model,)).fetchone()
-    return [int(row[0]), int(row[1])]
+    return [int(row[0]), int(row[1]), constants.VOICE_RULE]
 
 
 def taken_from(conn, model: str) -> set:
-    """The speakers a voiceprint of ``model`` was taken from."""
+    """The speakers with a voiceprint of ``model`` made from the turns they have now: their
+    talk is what it was then (or that was not recorded, before schema version 7)."""
     return {int(r[0]) for r in conn.execute(
-        "SELECT DISTINCT source_speaker_id FROM voiceprints WHERE model = ? AND source_speaker_id IS NOT NULL",
-        (model,))}
+        "SELECT v.source_speaker_id FROM voiceprints v JOIN speakers k ON k.id = v.source_speaker_id "
+        "WHERE v.model = ? AND (v.talk_s IS NULL OR ABS(v.talk_s - k.talk_s) < 0.01)", (model,))}
 
 
 def plan(turns, segments, speaker_id) -> tuple:
@@ -126,18 +171,6 @@ def plan(turns, segments, speaker_id) -> tuple:
         chosen.append((seg, offset, take))
         used += take
     return chosen, used
-
-
-def write_speech(path: Path, parts: list) -> float:
-    """Write float32 sample ``parts`` one after the other as a 16 kHz mono 16-bit WAV, the
-    form ``embed.voiceprint`` reads; returns its seconds."""
-    pcm = np.concatenate(parts) if parts else np.zeros(0, np.float32)
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(RATE)
-        w.writeframes(np.clip(np.round(pcm * 32768.0), -32768, 32767).astype("<i2").tobytes())
-    return len(pcm) / RATE
 
 
 class Embedder:

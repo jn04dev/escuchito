@@ -32,6 +32,13 @@ class Voiceprint:
     model: str           # the catalogue id of the model that made it
 
 
+def usable(vector) -> bool:
+    """Whether a voiceprint can be compared: every value a number, and not all zero. Digital
+    silence and a damaged row give one that is not, and one such vector in a profile would
+    make every score of that person NaN."""
+    return bool(len(vector)) and bool(np.isfinite(vector).all()) and bool(np.any(vector))
+
+
 def solo_spans(turns: Sequence, min_s: float = 0.0) -> dict:
     """Per speaker, the parts of its turns that no other speaker's turn overlaps.
 
@@ -71,22 +78,40 @@ def _plan(spans: Sequence, max_s: float) -> list:
     return plan
 
 
-def _windowed(model, samples: np.ndarray) -> np.ndarray:
+def _agreeing(vecs: np.ndarray) -> np.ndarray:
+    """The windows of one voiceprint without those unlike the rest (``WINDOW_AGREE_BELOW``),
+    if that leaves more than half; with fewer than three, all."""
+    if len(vecs) < 3:
+        return vecs
+    rest = vecs.sum(0) - vecs
+    alike = np.sum(rest * vecs, axis=1) / (np.linalg.norm(rest, axis=1) * np.linalg.norm(vecs, axis=1) + 1e-12)
+    agree = vecs[alike >= constants.WINDOW_AGREE_BELOW]
+    return agree if len(agree) * 2 > len(vecs) else vecs
+
+
+def _windowed(model, samples: np.ndarray, *, trim: bool) -> np.ndarray:
     width = int(constants.VOICEPRINT_WINDOW_S * RATE)
     shortest = int(constants.LAST_WINDOW_MIN_S * RATE)
     vecs = [model.vec(samples[a:a + width]) for a in range(0, len(samples), width)
             if len(samples[a:a + width]) >= shortest or a == 0]
-    mean = np.mean(vecs, axis=0)
+    mean = np.mean(_agreeing(np.stack(vecs)) if trim else vecs, axis=0)
     return (mean / (np.linalg.norm(mean) + 1e-12)).astype(np.float32)
 
 
-def _make(model, parts: list, seconds: float, min_s: float) -> Optional[Voiceprint]:
+def _make(model, parts: list, seconds: float, min_s: float, *, trim: bool = True) -> Optional[Voiceprint]:
     if seconds < min_s or not parts:
         return None
     samples = np.concatenate(parts)
     if not len(samples):
         return None
-    return Voiceprint(_windowed(model, samples), seconds, getattr(model, "model_id", ""))
+    vector = _windowed(model, samples, trim=trim)
+    return Voiceprint(vector, seconds, getattr(model, "model_id", "")) if usable(vector) else None
+
+
+def from_parts(parts: list, model, *, min_s: float) -> Optional[Voiceprint]:
+    """The voiceprint of a speaker's solo speech already read: 16 kHz mono float32 ``parts``
+    in the order ``voiceprints.plan`` chose them. As ``voiceprint`` makes it from a file."""
+    return _make(model, parts, sum(len(p) for p in parts) / RATE, min_s)
 
 
 def voiceprint(wav_path: Union[str, Path], spans: Sequence, model, *,
@@ -125,7 +150,7 @@ def piece_voiceprints(pcm: np.ndarray, offset_s: float, turns: Sequence, model) 
             a = max(0, int((start - offset_s) * RATE))
             parts.append(pcm[a:a + int(round(take * RATE))])
             seconds += len(parts[-1]) / RATE
-        vp = _make(model, parts, seconds, constants.PIECE_VOICEPRINT_MIN_S)
+        vp = _make(model, parts, seconds, constants.PIECE_VOICEPRINT_MIN_S, trim=False)   # as #17 measured it
         if vp is not None:
             prints[speaker] = vp
     return prints

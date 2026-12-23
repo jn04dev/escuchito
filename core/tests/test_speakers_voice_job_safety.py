@@ -8,7 +8,7 @@ from unittest import mock
 
 from escuchito_core.asr import attempts
 from escuchito_core.settings import Settings, save_settings
-from escuchito_core.speakers import voice_failures, voice_job
+from escuchito_core.speakers import heard, voice_failures, voice_job
 
 from tests._voices_fakes import VoiceJobTestCase
 
@@ -321,6 +321,7 @@ class FailureCountTests(VoiceJobTestCase):
         self.run_steps()   # tried again: Person A's voiceprint
         self.call("speakers.unname", {"speaker_id": self.one})
         self.call("speakers.name", {"speaker_id": self.one, "name": "Person A"})   # the same unit as before
+        heard.drop_recording(self.conn, self.sid)   # and its voices to be heard again
         self.break_units()
         self.run_steps()
         self.assertEqual(self.taken_from(), [self.one])

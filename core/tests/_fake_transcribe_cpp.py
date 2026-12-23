@@ -1,6 +1,6 @@
 """A stand-in ``transcribe_cpp`` package for the backend's tests (lane L05).
 
-It offers the calls ``asr/transcribe_cpp_backend.py`` makes into the real package 0.4.2,
+It offers the calls ``asr/transcribe_cpp_backend.py`` makes into the real package 0.6.0,
 with the same names, arguments and result shapes (times in whole milliseconds), and no
 native library: the core suite's environment does not install the engine. The live test
 ``test_engine_live`` checks that the real package still offers each of these names.
@@ -147,7 +147,7 @@ class FakeEngine:
             engine.log_installs += 1
 
         mod = types.ModuleType("transcribe_cpp")
-        mod.__version__ = "0.4.2"
+        mod.__version__ = "0.6.0"
         mod.Model, mod.set_log_callback = Model, set_log_callback
         mod.TranscribeError, mod.OutputTruncated = TranscribeError, OutputTruncated
         mod.OutputRepetition, mod.Aborted = OutputRepetition, Aborted

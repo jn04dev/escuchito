@@ -5,10 +5,10 @@ Every call is short. A refused request raises ``people.Refused`` (a ``ValueError
 
 | Method | Params | Answer |
 |---|---|---|
-| ``list`` | | ``people`` (each ``id``, ``name``, ``recordings``, ``voiceprints``), by name |
+| ``list`` | | ``people`` (each ``id``, ``name``, ``recordings``, ``voiceprints``), by name; ``saved_voices``: every voice saved, those with no name too (``voiceprints.saved_count``) |
 | ``rename`` | ``person_id``, ``name`` | ``person_id`` |
 | ``delete`` | ``person_id`` | ``person_id``, ``speakers`` (numbered again), ``voiceprints`` (deleted) |
-| ``delete_voiceprints`` | ``confirm: true`` ("Delete all saved voices", after the user's confirm) | ``voiceprints`` (deleted) |
+| ``delete_voiceprints`` | ``confirm: true`` ("Delete all saved voices", after the user's confirm) | ``voiceprints`` (deleted: the ``saved_voices`` there were) |
 
 ``delete`` and ``delete_voiceprints`` remove voiceprints for good, so each first ends every
 speaker Undo, of this app or another (``edits.Editor.ending``): it could otherwise name a
@@ -24,7 +24,7 @@ from contextlib import closing
 from datetime import datetime
 
 from ..library import change_mark
-from . import edits, people, voiceprints
+from . import constants, edits, people, profile, voiceprints
 from .people import Refused
 
 
@@ -43,7 +43,10 @@ def handlers(ctx) -> dict:
 
     def listing(params):
         with closing(ctx.conn()) as conn:
-            return {"people": people.listing(conn)}
+            # With the switch off no two voices are compared (SPK-9), so no profile is built.
+            on = bool(getattr(ctx.settings(), "suggest_names", False))
+            return {"people": people.listing(conn, profile.load(conn, constants.VOICEPRINT_MODEL_ID) if on else None),
+                    "saved_voices": voiceprints.saved_count(conn)}
 
     def rename(params):
         p = _params(params)

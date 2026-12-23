@@ -4,6 +4,7 @@ Worked examples with vectors whose similarities are set by hand, then a comparis
 the measured method itself: ``link_repair`` of ``build/research/speaker/spk_round2.py``
 (issue #17, lane L24), run at the SPK-14 values on random pieces.
 """
+import dataclasses
 import importlib
 import math
 import os
@@ -85,6 +86,14 @@ class OnePieceTests(unittest.TestCase):
         self.assertEqual(groups(merged), [[(0, 0), (0, 1)]])
         self.assertEqual(groups(apart), [[(0, 0)], [(0, 1)]])
 
+    def test_a_piece_of_the_main_labeller_merges_only_what_is_surely_one_person(self):
+        def piece(alike, main):
+            return [dataclasses.replace(p, main=main) for p in
+                    (spk(0, 0, [(0, 20)], vec(1, 0, 0)), spk(0, 1, [(20, 40)], at(alike)))]
+        self.assertEqual(groups(link.link_pieces([piece(0.7, True)])), [[(0, 0)], [(0, 1)]])
+        self.assertEqual(groups(link.link_pieces([piece(0.7, False)])), [[(0, 0), (0, 1)]])
+        self.assertEqual(groups(link.link_pieces([piece(0.85, True)])), [[(0, 0), (0, 1)]])
+
     def test_the_most_similar_pair_merges_first_on_the_weighted_voiceprint(self):
         # a~b 0.9 merge first; the merged print (weighted 10:30 toward b) is then too far
         # from c, though a and c alone would be 0.5 similar.
@@ -106,6 +115,13 @@ class AcrossPiecesTests(unittest.TestCase):
             [spk(1, 0, [(600, 900)], vec(0.1, 0, 1)), spk(1, 1, [(900, 1200)], at(0.7))],
         ])
         self.assertEqual(groups(m), [[(0, 0), (1, 1)], [(0, 1), (1, 0)]])
+
+    def test_a_piece_of_the_main_labeller_links_at_more(self):
+        first = [spk(0, 0, [(0, 300)], vec(1, 0, 0))]
+        for alike, main, linked in ((0.55, True, False), (0.55, False, True), (0.65, True, True)):
+            with self.subTest(alike=alike, main=main):
+                m = link.link_pieces([first, [dataclasses.replace(spk(1, 0, [(600, 900)], at(alike)), main=main)]])
+                self.assertEqual(len(set(m.values())), 1 if linked else 2)
 
     def test_under_half_is_a_new_speaker(self):
         m = link.link_pieces([[spk(0, 0, [(0, 300)], vec(1, 0, 0))],
