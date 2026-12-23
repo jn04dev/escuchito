@@ -140,15 +140,15 @@ def _shared(conn, ident, path):
     or while a pending command names its recording (A8). The kept-audio guard counts the
     sharers of a source by the same rule, but for one case: a recording in the Trash that
     still needs the file holds it there (``audio_store.guards._sharers``), since the guard
-    removes a file for good where this moves it to the Mac Trash (ADV-F1)."""
+    removes a file for good where this moves it to the Mac Trash (ADV-F1). A row names
+    ``path`` in any spelling the disk takes for it (``home_files.same_file``)."""
     from .audio_store import states   # here: audio_store imports this module
-    target = path.resolve()
     busy = None
     for table, id_field, path_field in (("sessions", "id", "transcript_path"),
                                         *((t, "session_id", c) for t, c in _AUDIO_COLUMNS)):
         needs = states.needs_source(table) if path_field == "media_path" else "1"
         for row in conn.execute(f"SELECT {path_field},{id_field},{needs} FROM {table} WHERE {id_field} != ? AND {path_field} IS NOT NULL", (ident,)):
-            if Path(row[0]).resolve() != target or review.metadata(conn, row[1]).get("trashed_at"):
+            if not home_files.same_file(row[0], path) or review.metadata(conn, row[1]).get("trashed_at"):
                 continue
             if not row[2]:
                 busy = pending_sessions(conn) if busy is None else busy

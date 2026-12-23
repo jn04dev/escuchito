@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import stat
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -84,3 +85,35 @@ def plain_file(path) -> Optional[os.stat_result]:
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise NotPlainFile(f"{path} is not a regular file with one link")
     return info
+
+
+def _fold(text: str) -> str:
+    """One form for the spellings a Mac volume takes as one name: letter case, and accents
+    composed (NFC) or not (NFD). NFD again last, since case folding can denormalise."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
+
+
+def same_name(other, path) -> bool:
+    """The last parts of the two paths are one name, however either is spelled."""
+    return _fold(os.path.basename(other)) == _fold(os.path.basename(path))
+
+
+def same_file(other, path) -> bool:
+    """``other`` leads to the file at ``path``, however either is spelled.
+
+    The last parts are compared first: two paths whose last parts differ lead to one file only
+    when ``other`` is a link, so any other path is passed without resolving every folder above
+    it (that took 1.8 s a file at 5,000 recordings). Resolving follows links but keeps the
+    spelling it was given, and APFS opens one file by several, so two real paths that differ
+    only in case or accents are settled by the disk (``samefile``), which also keeps
+    ``A.wav`` and ``a.wav`` apart on a volume that does."""
+    other, path = os.fspath(other).rstrip("/"), os.fspath(path)
+    if not same_name(other, path) and not os.path.islink(other):
+        return False
+    real, target = os.path.realpath(other), os.path.realpath(path)
+    if real == target:
+        return True
+    try:
+        return _fold(real) == _fold(target) and os.path.samefile(real, target)
+    except OSError:   # one of them is not there
+        return False
