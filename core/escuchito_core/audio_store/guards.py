@@ -218,5 +218,7 @@ def _plan_item(entry) -> bool:
 
 
 def _names(other, path: Path) -> bool:
-    """``other`` names the file at ``path``: the same name, and the same real path."""
-    return os.path.basename(other) == path.name and os.path.realpath(other) == os.path.realpath(path)
+    """``other`` names the file at ``path``: the same name, and the same real path, each in any
+    spelling the disk takes for it. A link of another name is not the file: moving it moves
+    only the link."""
+    return home_files.same_name(other, path) and home_files.same_file(other, path)
