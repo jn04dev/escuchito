@@ -28,6 +28,10 @@ lost its lock to another worker:
   too, so the hour's restarts take minutes, not seconds, while an orphaned worker finishes
   its queue. A stop the app makes starts a new run: the lock-held exits before it no
   longer count toward the ones in a row.
+* A worker that has been idle ends itself to give its engine's memory back
+  (``worker_idle``), with the exit code ``RECYCLE_EXIT``. A new one is started on the same
+  pass, and it is not counted. An update asked for just as it ended is not lost: its request
+  waits in the store, the new worker answers it, and that worker's exit is the expected one.
 * Any other exit (a signal, a plain ``kill``, a raised exception) is restarted while fewer
   than ``RESTART_LIMIT`` restarts happened in the last ``WINDOW_S`` seconds. The fourth is
   not: ``stopped`` turns true, which the app's status carries as "Transcription stopped",
@@ -59,6 +63,7 @@ from typing import Any, Callable, Optional
 
 from .asr import attempts
 from .config import ConfigError
+from .worker_idle import RECYCLE_EXIT
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +105,10 @@ class WorkerRestarts:
     def stopped(self) -> bool:
         """True while the worker the guard did not restart is still the app's worker."""
         return self._gave_up is not None and self._current() is self._gave_up
+
+    def recycling(self, child) -> bool:
+        """``child`` ended itself while idle and the next ``watch`` starts its successor."""
+        return child.poll() == RECYCLE_EXIT and not self.stopped and not self._client()
 
     def stopping(self, child) -> bool:
         """The app is about to stop ``child`` on purpose. True when this wrote the marker."""
@@ -158,6 +167,11 @@ class WorkerRestarts:
                     self._start_or_give_up(child)
                 return
             self._seen, self._retry_at = child, None
+            if child.returncode == RECYCLE_EXIT:
+                asked = child is self._expected
+                if self._start_or_give_up(child) is None and asked:
+                    self._expected = self._current()
+                return
             held = child is not self._expected and self._lost_the_lock(child)
             self._held_in_a_row = self._held_in_a_row + 1 if held else 0
             if child is self._expected:

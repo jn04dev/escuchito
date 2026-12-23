@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from . import commands, reconciler, runtime
+from . import commands, reconciler, runtime, worker_idle
 from .asr.backend import ASRBackend
 from .config import Paths, load as load_paths
 from .pipeline.ambient_classify import STANDBY_AMBIENT, classify_segment
@@ -128,6 +128,7 @@ class WorkerCoordinator:
         self.publish_enabled = publish_enabled
         self.ingestors = list(ingestors or [])
         self._shutdown_requested = False
+        self.reconciled: dict = {}
         # Backoff state for the in-run recovery retry. _publish_retry_at=None means
         # "attempt on the next disabled tick"; it is only consulted while publishing is
         # gated off, so an enabled coordinator never touches it.
@@ -158,7 +159,7 @@ class WorkerCoordinator:
             transcribed = self._drain_transcription_pipeline()
             published = self._publish_ready()
         finally:
-            self.reconciler.tick()
+            self.reconciled = self.reconciler.tick()   # the reconciler's work, for the idle rule
         result = WorkerTickResult(transcribed=transcribed, published=published)
         if result.did_work:
             log.info(
@@ -407,9 +408,9 @@ class WorkerCoordinator:
         rows = self.conn.execute(
             f"SELECT id FROM sessions WHERE status='ended' AND NOT EXISTS ("
             f"  SELECT 1 FROM segments g WHERE g.session_id = sessions.id "
-            f"  AND g.status IN ({placeholders})) AND NOT EXISTS ("
+            f"  AND +g.status IN ({placeholders})) AND NOT EXISTS ("
             "  SELECT 1 FROM segments a WHERE a.session_id = sessions.id "
-            "  AND a.status='gated' AND a.error=?)",
+            "  AND +a.status='gated' AND a.error=?)",
             (*_NONTERMINAL_STATUSES, STANDBY_AMBIENT),
         ).fetchall()
         published: List[int] = []
@@ -438,19 +439,26 @@ def run_loop(
     *,
     stop: threading.Event,
     interval_s: float = DEFAULT_TICK_INTERVAL_S,
+    idle: Optional[worker_idle.IdleRecycle] = None,
 ) -> int:
-    """Tick until ``stop`` is set. ``state`` is the ``startup.Startup`` handle.
+    """Tick until ``stop`` is set, or until ``idle`` says the worker should start afresh.
+    ``state`` is the ``startup.Startup`` handle.
 
     ``stop.wait(interval_s)`` rather than ``sleep`` so a shutdown request terminates
     the loop promptly instead of waiting out a full interval. Returns the tick count.
     """
     ticks = 0
     while not stop.is_set():
-        coordinator.dispatch_commands()
-        coordinator.tick()
+        answered = coordinator.dispatch_commands()
+        result = coordinator.tick()
         if coordinator._shutdown_requested:
             stop.set()
         ticks += 1
+        if idle is not None and not stop.is_set():
+            if answered or result.did_work or any(coordinator.reconciled.values()):
+                idle.worked()
+            elif idle.due():
+                break
         stop.wait(interval_s)
     log.info("worker run loop stopped after %d tick(s)", ticks)
     return ticks
@@ -508,12 +516,15 @@ def run_worker(args) -> int:
             settings=settings, stop=stop,
         )
         log.info("worker started: %s", state.summary())
+        idle = worker_idle.IdleRecycle(state.conn)
         try:
             # The first pass, then PD-4's marker cleared before any claim (ENG-7).
             coordinator.reconciler.first_pass()
-            run_loop(state, coordinator, stop=stop)
+            run_loop(state, coordinator, stop=stop, idle=idle)
         finally:
             stop.set()
             for thread in watcher_threads:
                 thread.join(timeout=5)
+    if idle.fired:
+        worker_idle.leave()
     return 0

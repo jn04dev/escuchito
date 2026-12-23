@@ -29,7 +29,7 @@
 
 /* The record control: the Escuchito mark is the button. */
 .pendant-record { display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
-.record-row { display: flex; align-items: center; gap: var(--space-3); }
+.record-row { isolation: isolate; display: flex; align-items: center; gap: var(--space-3); }
 .record-mark {
   flex: none; display: grid; place-items: center; width: 52px; height: 52px; padding: 0;
   border: 1.5px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); cursor: pointer;
@@ -40,10 +40,16 @@
 .record-mark-glyph { width: 26px; height: 24px; }
 .record-mark[data-state="recording"], .record-mark[data-state="paused"] { border-color: var(--ember); }
 .record-mark[data-state="recording"] .record-mark-glyph path, .record-mark[data-state="paused"] .record-mark-glyph path { fill: var(--ember); }
-.record-mark[data-state="recording"] { animation: pendant-breathe 1.9s ease-in-out infinite; }
+/* The pulse is a disc behind the button, moved by transform alone: the window server scales it, so
+   nothing is painted again. An animated box-shadow was repainted at every frame of a recording. */
+.record-mark[data-state="recording"] { position: relative; }
+.record-mark[data-state="recording"]:not(:disabled)::before {
+  content: ""; position: absolute; z-index: -1; inset: -1.5px; border-radius: 50%; pointer-events: none;
+  background: color-mix(in srgb, var(--ember) 30%, transparent); animation: pendant-breathe 1.9s ease-in-out infinite;
+}
 @keyframes pendant-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ember) 30%, transparent); }
-  50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--ember) 30%, transparent); }
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.2692); }  /* 7px on 52px */
 }
 .record-text { display: grid; min-width: 0; justify-items: start; }
 .record-state { font-weight: 600; }

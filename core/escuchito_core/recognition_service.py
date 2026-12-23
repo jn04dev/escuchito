@@ -123,6 +123,10 @@ class RecognitionService:
             "device.recognise.dismiss": self._dismiss,
         }, self._blocked_reason)
 
+    def memory_state(self) -> tuple:
+        """What ``snapshot`` and the Empty pendant row take from memory (``app_monitor``)."""
+        return repr(self._state), self.radio.holder
+
     def snapshot(self, conn) -> dict:
         return {"recognised_devices": device_registry.list_recognised(conn),
                 "recognition": dict(self._state)}

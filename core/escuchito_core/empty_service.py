@@ -158,6 +158,10 @@ class EmptyPendantService:
 
     # -- the status snapshot --------------------------------------------------------
 
+    def memory_state(self) -> tuple:
+        """What ``snapshot`` takes from this service's memory (``app_monitor``)."""
+        return repr(self._session), repr(self._paired_request), self._paired_dismissed_at
+
     def snapshot(self, conn, snap: dict) -> dict:
         paired = self._paired_row(conn, snap)
         paired_active = _paired_active(paired and paired["run"], snap)

@@ -277,9 +277,9 @@ def _source_wav(row, paths):
 
 
 def _decode_container(container: Path, wav: Path) -> None:
-    """``capture/opus_decoder.decode_container`` is frozen: called, not changed (A-7)."""
+    """As the offline drain decodes it for transcription (``pipeline.offline_media``)."""
+    from ..capture.container_pcm import decode_container
     from ..capture.mic import stage_wav_16k_mono   # lazily: the mic's DSP imports
-    from ..capture.opus_decoder import decode_container
 
     pcm, _stats = decode_container(container)
     stage_wav_16k_mono(pcm, wav)

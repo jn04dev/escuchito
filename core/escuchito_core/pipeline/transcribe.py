@@ -399,7 +399,7 @@ class TranscriptionDriver:
         terminal write has committed."""
         rows = self.conn.execute(
             "SELECT asr_language, COALESCE(duration_s, 0) AS d FROM segments "
-            "WHERE session_id=? AND status='transcribed' AND asr_language IS NOT NULL",
+            "WHERE session_id=? AND +status='transcribed' AND asr_language IS NOT NULL",
             (session_id,),
         ).fetchall()
         weights: dict = {}

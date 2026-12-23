@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import app_tasks, commands, pendant_service, runtime, review, services, trash, updater, worker_restart, worker_restart_service
+from . import app_monitor, app_tasks, commands, pendant_service, runtime, review, services, trash, updater, worker_idle, worker_restart, worker_restart_service
 from .updater import auto as auto_update
 from .app_metrics import (_iso_timestamp, _metric_number, _parse_timestamp,
                           _stale_metric, _storage_percent, build_health_checks)
@@ -157,6 +157,10 @@ class AppService:
         if self.server:
             self.server.push_event(event, payload)
 
+    def _running(self, proc) -> bool:
+        """Running, or ended by itself while idle with its successor about to start."""
+        return proc.poll() is None or self.restarts.recycling(proc)
+
     def _child_argv(self, role: str) -> list[str]:
         if getattr(sys, "frozen", False) and self.child_cmd is None:
             return [sys.executable, role]
@@ -184,6 +188,8 @@ class AppService:
         env["ESCUCHITO_HOME"] = str(self.paths.home)
         env["ESCUCHITO_TRANSCRIPTS_DIR"] = str(self.paths.transcripts_dir)
         env["ESCUCHITO_PARENT_PID"] = str(os.getpid())
+        if role == "worker":
+            env[worker_idle.ENV] = "1"   # this app starts a worker that ends itself while idle
         # PD-5's guard checks the log file at each spawn, so a link made after construction
         # is refused before the child gets a handle.
         log_path = self.paths.log_file(role)
@@ -273,9 +279,9 @@ class AppService:
             segs = conn.execute("SELECT id,session_id,status,source,duration_s,error FROM segments WHERE status IN ('captured','transcribing','failed') ORDER BY id DESC LIMIT 50").fetchall()
             # A transcribed recording remains pending until its transcript is published.
             processing = conn.execute("SELECT s.id, s.error FROM sessions s WHERE s.status='ended' "
-                "AND EXISTS (SELECT 1 FROM segments g WHERE g.session_id=s.id AND g.status='transcribed') "
+                "AND EXISTS (SELECT 1 FROM segments g WHERE g.session_id=s.id AND +g.status='transcribed') "
                 "AND NOT EXISTS (SELECT 1 FROM segments g WHERE g.session_id=s.id "
-                "AND g.status IN ('captured','transcribing','recording','failed','gated')) "
+                "AND +g.status IN ('captured','transcribing','recording','failed','gated')) "
                 "ORDER BY s.id DESC LIMIT 50").fetchall()
             claim = read_claim(conn)
             nickname = get_display_name(conn, claim.address) if claim else None
@@ -292,7 +298,7 @@ class AppService:
             if state not in ("recording", "paused") and any(x["status"] == "transcribing" for x in segs): state = "transcribing"
             errors = []
             for role, proc in self.children.items():
-                if proc.poll() is not None: errors.append(f"{role} exited ({proc.returncode})")
+                if not self._running(proc): errors.append(f"{role} exited ({proc.returncode})")
             if self._claiming: errors.append("device claim in progress")
             presence = meta.get(_M_PRESENCE, "unknown")
             claimed_at = _parse_timestamp(meta.get(M_CLAIMED_AT))
@@ -372,7 +378,7 @@ class AppService:
                                "storage_pressure_tier": meta.get(M_PRESSURE_TIER),
                                "storage_health": meta.get(M_HEALTH),
                                "storage_staleness": meta.get(M_STALENESS)},
-                    "processes": {k: v.poll() is None for k, v in self.children.items()},
+                    "processes": {k: self._running(v) for k, v in self.children.items()},
                     "transcription_stopped": self.restarts.stopped,
                     "settings": self.settings.to_dict(), "errors": errors,
                     "trash": {"deleted_count": counts.deleted_count(conn),
@@ -686,31 +692,25 @@ class AppService:
             "device.rename": self._device_rename, "shutdown": self._shutdown,
             **self.recognition.handlers(), **empty_handlers}, self.ctx)
 
+    def memory_state(self) -> tuple:
+        """What ``_snapshot`` takes from this process's memory; two are equal while none of
+        it has changed (``app_monitor``). Written out as text where it can change in place."""
+        return (tuple((role, id(proc), proc.poll()) for role, proc in tuple(self.children.items())),
+                self.restarts.stopped, self._claiming, self._client_mode, repr(self._pairing_state),
+                self.settings, self._trash_error, self.recognition.memory_state(),
+                self.empty.memory_state())
+
     def _monitor_loop(self):
-        while not self._stop.wait(0.5):
-            try:
-                self.restarts.watch()
-                snap = self._snapshot()
-                if snap != self._last_snapshot and self.server:
-                    self._last_snapshot = snap
-                    self.server.push_event("status", snap)
-                conn = self._conn()
+        monitor = app_monitor.Monitor(self)
+        try:
+            while not self._stop.wait(0.5):
                 try:
-                    rows = conn.execute("SELECT id,kind,payload,created_at FROM events WHERE id>? ORDER BY id", (self._last_event_id,)).fetchall()
-                    for row in rows:
-                        self._last_event_id = row["id"]
-                        self.server.push_event("event", {"id": row["id"], "kind": row["kind"], "payload": json.loads(row["payload"]) if row["payload"] else None, "created_at": row["created_at"]})
-                    commands_done = conn.execute("SELECT id,done_at,result FROM commands WHERE id>? AND done_at IS NOT NULL ORDER BY id", (self._command_start_id,)).fetchall()
-                    for row in commands_done:
-                        if row["id"] in self._emitted_commands:
-                            continue
-                        self._emitted_commands.add(row["id"])
-                        self.server.push_event("command_result", {"id": row["id"], "done_at": row["done_at"], "result": row["result"]})
-                    if self._library_marks.changed(conn):
-                        self._push("library_changed", {})
-                finally: conn.close()
-            except Exception:
-                pass
+                    self.restarts.watch()
+                    monitor.look()
+                except Exception:
+                    log.debug("a monitor pass failed; the next one starts over", exc_info=True)
+        finally:
+            monitor.close()
 
     def run(self, server: RpcServer, *, client: bool = False) -> int:
         self._client_mode = client
