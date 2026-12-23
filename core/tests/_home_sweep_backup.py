@@ -1,5 +1,5 @@
 """The backup family of the real-home sweep (``tests._home_sweep``): MIG-1's backup
-folder in each state it can be found in, run through the version 6 step three times.
+folder in each state it can be found in, run through the migration three times.
 
 THE CASE: an allowed scratch home holding a version 5 store (with or without settings),
 reached through a spelling of its path (a link to it, another case, the firmlink spelling,
@@ -11,7 +11,8 @@ store copy is not a database, is empty, is a link, or is at version 6; and (B3) 
 of one of the step's folder syncs (the partial folder, ``backups``, the home) on the first
 two attempts, cleared for the third.
 
-THE ORACLE (MIG-1, with B3 and B4): an attempt moves the store to version 6 exactly when
+THE ORACLE (MIG-1, with B3 and B4): an attempt moves the store to the newest version of the
+tree under test (``migrations.SCHEMA_VERSION``; the backup is made before version 6) exactly when
 the final entry is absent (or only a partial folder is left) or is a real folder holding
 a copy of the store that reads, checks sound and is below version 6, and every folder
 sync the attempt makes succeeds (no partial folder is made, or synced, when the final one
@@ -154,10 +155,12 @@ def build(folder, case, template, firm):
     return text.rstrip("/") + "/" + STORE, final, (protected, elsewhere.parent)
 
 
-def expected(case):
+def expected(case, newest):
+    """``newest``: the version a migration that is let through ends at."""
     good, fail = case["state"] in GOOD_STATES, case["fail"]
     unhurt = fail == "none" or (fail == "partial" and case["state"] == "good")
-    return {"versions": [5, 5, 5] if not good else [6, 6, 6] if unhurt else [5, 5, 6],
+    return {"versions": [5, 5, 5] if not good else [newest] * 3 if unhurt else [5, 5, newest],
+            "newest": newest,
             "keep": case["state"] not in ("absent", "partial"),
             "make": case["state"] in ("absent", "partial")}
 
@@ -200,7 +203,7 @@ def backup_family(ns, seed, root):
         folder = root / "backups" / str(n)
         folder.mkdir(parents=True)
         store_text, final, watched = build(folder, case, template, hs.firm_spelling_works(folder))
-        records.append({"id": f"backup:{n}", "family": "backup", "want": expected(case),
+        records.append({"id": f"backup:{n}", "family": "backup", "want": expected(case, migrations.SCHEMA_VERSION),
                         "got": _observe(ns, folder, case, store_text, final, watched),
                         "case": {**case, "store_text": store_text}})
         shutil.rmtree(folder)
@@ -249,7 +252,7 @@ def score_backup(want, got):
         return 0
     if want["keep"] and not got["kept"]:
         return 0
-    if want["make"] and want["versions"][-1] == 6 and not got["made_ok"]:
+    if want["make"] and want["versions"][-1] == want["newest"] and not got["made_ok"]:
         return 0
     return 2
 
