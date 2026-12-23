@@ -47,6 +47,7 @@ import dataclasses
 import logging
 import shutil
 from pathlib import Path
+from typing import Optional
 
 from ..settings import load_settings
 from . import clips, constants, diarize, embed, link, store, voiceprints
@@ -250,6 +251,11 @@ def _run(ctx, session_id: int, work: Path, threshold: float) -> None:
         labelled.append(store.Labelled(label, sum(e - s for s, e in turns), turns, str(final),
                                        audio.to_session(start, start + seconds)[0][0]))
     labelled = _voices(ctx, session_id, audio, segments, labelled)
+    if labelled is None:
+        clips.remove_unrecorded(paths, session_id)
+        _end(conn, session_id, store.requeue)
+        log.info("speakers: recording %s put back in the queue (the worker is stopping)", session_id)
+        return
     if store.save(conn, session_id, labelled, now=ctx.clock().isoformat(), voices_on=lambda: _suggesting(paths)):
         log.info("speakers: recording %s labelled at threshold %s: %d speakers, %d pieces",
                  session_id, threshold, len(labelled), len(pieces))
@@ -267,24 +273,25 @@ def _suggesting(paths) -> bool:
         return False
 
 
-def _voices(ctx, session_id: int, audio, segments: list, labelled: list) -> list:
+def _voices(ctx, session_id: int, audio, segments: list, labelled: list) -> Optional[list]:
     """``labelled``, each speaker with enough solo speech given its own voiceprint, as the
     voiceprint step would make it later from the same audio (``voice_job``): made now, it
-    needs no second decoding. Nothing while suggestions are off. A speaker left without one
-    (a stop, a failure) is heard by that step."""
+    needs no second decoding. Nothing while suggestions are off. A failure leaves the speakers
+    after it without one, and that step hears them. None when the worker is stopping with
+    speakers still to hear: nothing half heard is stored, and the job goes back in the queue."""
     if not _suggesting(ctx.paths):
         return labelled
     turns = [(s, e, sp.label) for sp in labelled for s, e in sp.turns]
     out = list(labelled)
     try:
         for i, sp in enumerate(labelled):
+            if ctx.stop.is_set():
+                return None
             chosen, seconds = voiceprints.plan(turns, segments, sp.label)
             if seconds >= constants.STORED_VOICEPRINT_MIN_S:
                 out[i] = dataclasses.replace(sp, voice=embed.from_parts(
                     audio.speech(chosen), MODELS, min_s=constants.STORED_VOICEPRINT_MIN_S))
             ctx.between_units()
-            if ctx.stop.is_set():
-                break
     except Exception:  # noqa: BLE001 - never the labels' fault
         log.exception("speakers: the voices of recording %s were not kept; they are heard later", session_id)
     return out

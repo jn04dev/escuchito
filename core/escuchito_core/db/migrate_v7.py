@@ -11,7 +11,7 @@ adds, so a version 6 binary still opens and uses the store (R14):
   from the speaker the turns are now under; ``speech_s`` was never recorded and stays NULL.
 * ``speaker_prints``: the voiceprint of each voice of a labelled recording, whether it has
   a name or not, so that a voice is heard once and compared any number of times without its
-  audio. ``turns`` says what the speaker's turns were (``voiceprints.turns_key``); a row whose
+  audio. ``turns`` says what the speaker's turns were (``heard.turns_key``); a row whose
   turns have changed is not used. The foreign key removes a row with its speaker, whichever
   binary removes that.
 * indexes on ``speaker_turns``, which had none: every read of one recording's turns, or one

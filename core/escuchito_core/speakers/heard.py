@@ -10,7 +10,7 @@ WHEN IT IS WRITTEN. By the labelling job, which has the audio decoded and the mo
 (``job``), or by the voiceprint step for a recording labelled before (``voice_job``); only
 while ``suggest_names`` is on (SPK-9), read again inside the transaction that writes.
 
-WHEN IT COUNTS. ``turns`` says what the speaker's turns were (``TURNS``). A row whose
+WHEN IT COUNTS. ``turns`` says what the speaker's turns were (``turns_key``). A row whose
 speaker's turns are others now is not read, whichever edit or older version changed them.
 
 WHEN IT GOES. When its voice is dismissed or loses its turns (Undo of that edit puts it
@@ -20,23 +20,37 @@ ever leaves the core.
 """
 from __future__ import annotations
 
+import hashlib
+from itertools import groupby
 from typing import Iterable
 
 import numpy as np
 
 from .embed import Voiceprint, usable
 
-# What the turns of the speaker ``p.speaker_id`` are, as text.
-TURNS = ("(SELECT COUNT(*) || ':' || CAST(ROUND(TOTAL(t.start_s) * 1000) AS INTEGER) || ':' || "
-         "CAST(ROUND(TOTAL(t.end_s) * 1000) AS INTEGER) FROM speaker_turns t WHERE t.speaker_id = {})")
 _COLUMNS = "speaker_id, model, vector, speech_s, turns, created_at"
+
+
+def turns_key(spans: Iterable[tuple]) -> str:
+    """What a speaker's turns are, as text: a hash of every ``(start_s, end_s)``, exact and in
+    order. No total stands for them: other turns can have the same count and the same sums."""
+    return hashlib.sha256(np.array([tuple(s) for s in spans], dtype="<f8").tobytes()).hexdigest()
+
+
+def _turns(conn, speaker_ids: list) -> dict:
+    """``{speaker id: turns_key}`` of the turns each of ``speaker_ids`` has now."""
+    found = conn.execute(f"SELECT speaker_id, start_s, end_s FROM speaker_turns WHERE speaker_id IN "
+                         f"({','.join('?' * len(speaker_ids))}) ORDER BY speaker_id, start_s, end_s", speaker_ids)
+    keys = {k: turns_key((s, e) for _k, s, e in spans) for k, spans in groupby(found, key=lambda r: r[0])}
+    return {k: keys.get(k) or turns_key(()) for k in speaker_ids}
 
 
 def keep(conn, speaker_id: int, voice: Voiceprint, *, now: str) -> None:
     """Write ``speaker_id``'s voiceprint, made from the turns it has now, over any before."""
-    conn.execute(f"INSERT OR REPLACE INTO speaker_prints({_COLUMNS}) VALUES (?, ?, ?, ?, {TURNS.format('?')}, ?)",
+    speaker_id = int(speaker_id)
+    conn.execute(f"INSERT OR REPLACE INTO speaker_prints({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)",
                  (speaker_id, voice.model, np.asarray(voice.vector, dtype="<f4").tobytes(),
-                  round(float(voice.seconds), 3), speaker_id, now))
+                  round(float(voice.seconds), 3), _turns(conn, [speaker_id])[speaker_id], now))
 
 
 def load(conn, speaker_ids: Iterable[int], model: str) -> dict:
@@ -45,12 +59,12 @@ def load(conn, speaker_ids: Iterable[int], model: str) -> dict:
     ids = [int(k) for k in speaker_ids]
     for at in range(0, len(ids), 500):
         some = ids[at:at + 500]
-        for k, blob, seconds in conn.execute(
-                f"SELECT p.speaker_id, p.vector, p.speech_s FROM speaker_prints p WHERE p.model = ? "
-                f"AND p.speaker_id IN ({','.join('?' * len(some))}) AND p.turns = {TURNS.format('p.speaker_id')}",
-                [model, *some]):
+        now = _turns(conn, some)
+        for k, blob, seconds, turns in conn.execute(
+                f"SELECT speaker_id, vector, speech_s, turns FROM speaker_prints WHERE model = ? "
+                f"AND speaker_id IN ({','.join('?' * len(some))})", [model, *some]):
             vector = np.frombuffer(blob, dtype="<f4")
-            if usable(vector):
+            if turns == now[k] and usable(vector):
                 found[int(k)] = Voiceprint(vector, float(seconds), model)
     return found
 

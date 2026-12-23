@@ -1,6 +1,7 @@
 """Each voice is heard once: its voiceprint is kept, named or not, and compared from there
 (``heard``, schema version 7; asked for by the owner on 2026-12-23)."""
 import json
+import threading
 import unittest
 from unittest import mock
 
@@ -78,6 +79,19 @@ class OnceTests(HeardCase):
         # An older version of the app moves turns without knowing of the kept voiceprint.
         self.conn.execute("UPDATE speaker_turns SET end_s = end_s - 1 WHERE speaker_id = ?", (self.same,))
         self.assertEqual(self.kept(), [self.named, self.other])
+
+    def test_other_turns_with_the_same_count_and_sums_are_other_turns(self):
+        def turns(*spans):
+            self.conn.execute("DELETE FROM speaker_turns WHERE speaker_id = ?", (self.same,))
+            self.conn.executemany("INSERT INTO speaker_turns(session_id, speaker_id, start_s, end_s, source) "
+                                  "VALUES (?, ?, ?, ?, 'engine')", [(self.sid, self.same, s, e) for s, e in spans])
+        turns((0, 10), (20, 40))
+        heard.keep(self.conn, self.same, embed.Voiceprint(one_hot(0), 30.0, MODEL), now="now")
+        self.assertIn(self.same, self.kept())
+        turns((5, 15), (15, 35))   # two turns, starts 20 s and ends 50 s in all, as before
+        self.assertNotIn(self.same, self.kept())
+        turns((20, 40), (0, 10))   # the first ones again, stored in another order
+        self.assertIn(self.same, self.kept())
 
     def test_each_saved_voice_is_counted_once_whether_a_person_has_it_or_not(self):
         self.assertEqual(self.saved(), 3)   # one of a person, kept beside theirs, and two without a name
@@ -241,6 +255,36 @@ class LabellingTests(HeardCase):
         for table in ("voiceprints", "speaker_prints"):
             self.assertEqual(self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0, table)
         self.assertEqual(self.saved(), 0)
+
+    def stopping_at(self, voice):
+        """Label a recording of two voices; the worker is told to stop while it hears ``voice``."""
+        sid = self.store.recording([(60.0, [(0, 40, 0), (41, 55, 1)]), (50.0, [(0, 45, 1)])])
+        stop, heard_so_far, plan = threading.Event(), [], voiceprints.plan
+
+        def planned(turns, segments, label):
+            heard_so_far.append(label)
+            if len(heard_so_far) == voice:
+                stop.set()
+            return plan(turns, segments, label)
+        with mock.patch.object(job.voiceprints, "plan", side_effect=planned):
+            job.reconcile_step(context(self.conn, self.paths, stop=stop))
+        return sid
+
+    def test_a_stop_with_voices_still_to_hear_stores_nothing_and_puts_the_job_back(self):
+        sid = self.stopping_at(1)
+        self.assertEqual(self.store.status(sid), ("pending", 0))
+        self.assertEqual(self.store.speakers(sid), [])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM speaker_prints").fetchone()[0], 0)
+        self.assertFalse(self.paths.clips_dir.exists() and any(self.paths.clips_dir.iterdir()))
+        self.assertFalse(self.models.loaded)
+        job.reconcile_step(context(self.conn, self.paths))   # the next start
+        self.assertEqual(self.store.status(sid), ("ready", 0))
+        self.assertEqual(len(self.kept()), 2)
+
+    def test_a_stop_while_the_last_voice_is_heard_stores_the_finished_job(self):
+        sid = self.stopping_at(2)
+        self.assertEqual(self.store.status(sid), ("ready", 0))
+        self.assertEqual(len(self.kept()), 2)
 
     def test_with_suggestions_off_it_keeps_none(self):
         self.switch(False)
