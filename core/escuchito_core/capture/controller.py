@@ -51,7 +51,7 @@ from ..pipeline._timeutil import now as _default_now
 from ..pipeline.sessions import SessionEngine
 from ..pipeline.markers import SegmentAudioClock, record_single_tap
 from .heartbeat import ThrottledHeartbeat
-from .mic import TARGET_RATE, MicCaptureSource
+from .mic import TARGET_RATE, MicCaptureSource, refresh_input_devices
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +64,10 @@ log = logging.getLogger(__name__)
 # spelling fails loudly rather than silently; one spelling is still better than a loud
 # failure.
 SOURCE = "mic"
+
+# How long a live mic may deliver no audio before it counts as stalled. Blocks land about
+# every 21 ms, and a Bluetooth headset can take a few seconds to start.
+DEFAULT_STALL_AFTER_S = 10.0
 
 # A factory (device, on_frames) -> object with start(wav_path)/stop()->path and a
 # ``writer`` exposing frames_written / overflow_events. The real one builds a
@@ -91,6 +95,9 @@ class MicCaptureController:
         source_factory: Optional[SourceFactory] = None,
         heartbeat_factory: Optional[HeartbeatFactory] = None,
         now: Optional[Callable[[], datetime]] = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        stall_after_s: float = DEFAULT_STALL_AFTER_S,
+        refresh_devices: Callable[[], None] = refresh_input_devices,
     ) -> None:
         self.conn = conn
         self.paths = paths
@@ -112,9 +119,18 @@ class MicCaptureController:
         self._heartbeat: Optional[ThrottledHeartbeat] = None
         # Frame counters for the MAIN-THREAD heartbeat pump. The audio callback writes
         # ``_latest_frames`` (a plain int store, atomic under the GIL); pump_heartbeat,
-        # called from the supervisor loop on the main thread, reads it and stamps.
+        # called from the supervisor loop on the main thread, reads it and stamps. It counts
+        # frames at the DEVICE's rate, so it says only that audio is landing, never how much.
         self._latest_frames = 0
         self._hb_stamped_frames = 0
+        # Stall detection, armed by _start_mic_source and read by _mic_stalled.
+        self._monotonic = monotonic
+        self._stall_after_s = float(stall_after_s)
+        self._refresh_devices = refresh_devices
+        self._stall_frames = 0
+        self._last_audio_mono = 0.0
+        self._stop_requested = False
+        self._reopened = False
 
     @property
     def is_capturing(self) -> bool:
@@ -176,23 +192,15 @@ class MicCaptureController:
         if self._source is None:
             return
         source = self._source
-        segment_id = self._segment_id
+        # Even if the stop below raises: a mic the user stopped must never be reopened.
+        self._stop_requested = True
 
         # Stop stream + close WAV FIRST, while the handle is still held and the segment
         # is still 'recording'. If stop/close raises, leave the state intact so a retry
         # can stop it again, rather than dropping the only handle to a possibly-live
         # stream and letting end_session finalize a segment whose audio is still open.
         source.stop()
-
-        self._source = None
-        self._segment_id = None
-        self._session_id = None
-        self._audio_clock = None
-        self._heartbeat = None
-        self._latest_frames = 0
-        self._hb_stamped_frames = 0
-
-        self._cap_current_segment(source, int(segment_id), "user_stop", self._now())
+        self._retire_source(source, "user_stop")
 
     def pump_heartbeat(self) -> None:
         """Stamp the capture heartbeat on the MAIN thread if audio has advanced.
@@ -206,7 +214,12 @@ class MicCaptureController:
         (frames no longer advancing) stops stamping, so the record cannot vouch for
         audio that is not landing. ``ThrottledHeartbeat.beat`` bounds the write rate;
         ``_hb_stamped_frames`` only advances on an actual write, so a throttled tick
-        simply retries next time rather than skipping the frames it saw."""
+        simply retries next time rather than skipping the frames it saw.
+
+        The same frame advance is what shows a stalled mic, so that is handled here too."""
+        if self._mic_stalled():
+            self._recover_stalled_mic()
+            return
         if self._heartbeat is None:
             return
         frames = self._latest_frames
@@ -218,7 +231,10 @@ class MicCaptureController:
     def add_marker(self, payload: Optional[dict] = None) -> None:
         if self._source is None or self._audio_clock is None:
             raise RuntimeError("cannot add a marker without a live mic recording")
-        self._audio_clock.advance_samples(self._latest_frames - self._audio_clock.decoded_samples)
+        # The 16 kHz frames in the WAV, not _latest_frames: that count is at the device's rate,
+        # and read as 16 kHz it put a marker made at 5:00 on a 48 kHz mic at 15:00.
+        written = self._source.writer.frames_written
+        self._audio_clock.advance_samples(written - self._audio_clock.decoded_samples)
         marker_id = record_single_tap(self.conn, self._audio_clock)
         if marker_id is None:
             raise RuntimeError("mic recording ended before the marker could be recorded")
@@ -242,7 +258,61 @@ class MicCaptureController:
 
         source = self._source_factory(device, on_frames)
         source.start(wav_path)  # may raise on a bad device: nothing committed to roll back
+        self._stall_frames = 0
+        self._last_audio_mono = self._monotonic()
+        self._stop_requested = False
+        self._reopened = False
         return source, wav_path
+
+    def _mic_stalled(self) -> bool:
+        """Whether the live mic has delivered no audio for ``stall_after_s``. One look per
+        tick: a late tick finds that the frames moved meanwhile, so it is no stall."""
+        if self._source is None or self._stop_requested:
+            return False
+        now = self._monotonic()
+        if self._latest_frames != self._stall_frames:
+            self._stall_frames = self._latest_frames
+            self._last_audio_mono = now
+            return False
+        return now - self._last_audio_mono >= self._stall_after_s
+
+    def _recover_stalled_mic(self) -> None:
+        """Keep the stalled segment's audio and reopen the mic once, in the same session.
+
+        If the reopen fails, or the reopened mic stalls before it has recorded
+        ``stall_after_s`` of audio, the session ends. Its last segment then reads
+        end_reason='source_failed', which the app shows as "Microphone stopped"."""
+        source, session_id = self._source, int(self._session_id)
+        log.error("mic delivered no audio for %.0f s; closing its segment", self._stall_after_s)
+        try:
+            source.stop()
+        except Exception:  # noqa: BLE001 - a dead device may refuse to stop
+            log.error("stalled mic source failed to stop; closing its WAV", exc_info=True)
+            if source.writer is not None:
+                source.writer.close()
+        recorded = source.writer.frames_written if source.writer is not None else 0
+        stalled_again = self._reopened and recorded < self._stall_after_s * TARGET_RATE
+        self._retire_source(source, "source_failed")
+        if stalled_again:
+            log.error("Microphone stopped: the reopened mic stalled too; ending session %d", session_id)
+            self.sessions.close_session(session_id)
+            return
+        if self._open_successor(session_id, source.device, "reconnect", refresh=True) is not None:
+            self._reopened = True
+            log.warning("mic reopened after a stall; session %d continues", session_id)
+
+    def _retire_source(self, source, end_reason: str) -> None:
+        """Drop the in-flight state of a source that is already stopped, then cap its segment.
+        In that order, so a failure to cap leaves no dangling source."""
+        segment_id = int(self._segment_id)
+        self._source = None
+        self._segment_id = None
+        self._session_id = None
+        self._audio_clock = None
+        self._heartbeat = None
+        self._latest_frames = 0
+        self._hb_stamped_frames = 0
+        self._cap_current_segment(source, segment_id, end_reason, self._now())
 
     def _cap_current_segment(
         self, source, segment_id: int, end_reason: str, now: datetime
@@ -261,8 +331,10 @@ class MicCaptureController:
         writer = source.writer
         frames = writer.frames_written if writer is not None else 0
         # None when nothing was captured, which lets stop_segment fall back to wall-clock
-        # rather than record a zero length.
-        duration_s = (frames / TARGET_RATE) if frames else None
+        # rather than record a zero length. Not for a stalled mic: its wall-clock is the
+        # stall itself, and would keep an empty WAV as captured audio.
+        known = frames or end_reason == "source_failed"
+        duration_s = (frames / TARGET_RATE) if known else None
         status = segments.stop_segment(
             self.conn,
             int(segment_id),
@@ -328,8 +400,6 @@ class MicCaptureController:
         session_id = int(rec["session_id"])
 
         old_source = self._source
-        old_segment_id = int(self._segment_id)
-        device = old_source.device
 
         try:
             old_source.stop()
@@ -343,23 +413,26 @@ class MicCaptureController:
 
         # The old audio is safely closed on disk. Clear in-flight state before opening
         # the successor so any failure below leaves no dangling source and a free
-        # one_recording slot.
-        self._source = None
-        self._segment_id = None
-        self._heartbeat = None
-        self._latest_frames = 0
-        self._hb_stamped_frames = 0
+        # one_recording slot. end_reason='rotation' renders no user-visible boundary; the
+        # segment is full-length so micro-discard never bites in practice.
+        self._retire_source(old_source, "rotation")
+        return self._open_successor(session_id, old_source.device, "rotation")
 
-        # Cap the rotated-out segment with its authoritative frame count. end_reason=
-        # 'rotation' renders no user-visible boundary; the segment is full-length so
-        # micro-discard never bites in practice.
-        now = self._now()
-        self._cap_current_segment(old_source, old_segment_id, "rotation", now)
+    def _open_successor(
+        self, session_id: int, device: Optional[int], start_reason: str, *, refresh: bool = False
+    ) -> Optional[int]:
+        """Continue ``session_id`` on a fresh mic source and segment, after its previous
+        source was retired. Returns the new segment id, or None when the mic would not open
+        and the session was finalized. Shared by rotation and stall recovery.
 
+        ``refresh`` rereads the devices first, only for the default input: a device chosen by
+        index could be another microphone after a reread."""
         try:
+            if refresh and device is None:
+                self._refresh_devices()
             new_source, wav_path = self._start_mic_source(device)
         except BaseException:
-            # The mic died at the rotation boundary, and there is nothing to fail over TO:
+            # The mic would not reopen, and there is nothing to fail over TO:
             # failover carries a dead DEVICE link to the mic, not a dead mic to anywhere.
             # (That path is wired now -- device link deaths reach FailoverEngine through
             # DeviceCaptureController.poll_device_events -- and it does not cover this
@@ -367,11 +440,12 @@ class MicCaptureController:
             # sweep would never close it, since sweep skips capturing sessions), FINALIZE:
             # the audio captured up to this boundary is already 'captured' and still
             # publishes, and the meeting simply ends here. A later start_capture opens a
-            # fresh session. Retrying the reopen across ticks, and surfacing the capture
-            # loss to the user, remains unbuilt for the mic.
+            # fresh session. After a stall the app shows the loss; surfacing one at a
+            # rotation boundary remains unbuilt.
             log.error(
-                "rotation: successor mic source failed to open; finalizing session %d "
+                "%s: successor mic source failed to open; finalizing session %d "
                 "so its captured audio still publishes (mic path has no failover)",
+                start_reason,
                 session_id,
                 exc_info=True,
             )
@@ -383,8 +457,8 @@ class MicCaptureController:
                 self.conn,
                 session_id,
                 "mic",
-                "rotation",
-                now,
+                start_reason,
+                self._now(),
                 media=segments.SegmentMedia(str(wav_path)),
             )
         except BaseException:

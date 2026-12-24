@@ -34,6 +34,8 @@ export default {
   transcriptionStoppedBody: 'It stopped unexpectedly several times in the last hour. Recording and the pendant keep working; new recordings wait in the queue.',
   restartTranscription: 'Restart transcription',
   restarting: 'Restarting…',
+  micStoppedTitle: 'Microphone stopped.',
+  micStoppedBody: 'It stopped sending audio, so the recording ended. The audio recorded before that is kept. Check the microphone, then record again.',
   noModelTitle: 'No speech model is installed.',
   noModelBody: 'Recordings are kept and wait in the queue until the model is downloaded.',
   downloadModel: 'Download the model…',

@@ -67,7 +67,7 @@ export function appCore({ flags, settings, setSettings, push, jobs, schedule, no
         last_seen_at: pendant.last_seen_at, battery_updated_at: pendant.last_seen_at, storage_updated_at: pendant.last_seen_at,
         battery_stale: false, storage_stale: false, ...verdicts(),
       },
-      processes: { supervisor: true, worker: !stoppedWorker }, transcription_stopped: stoppedWorker,
+      processes: { supervisor: true, worker: !stoppedWorker }, transcription_stopped: stoppedWorker, mic_stopped: false,
       settings: { ...settings() }, errors: stoppedWorker ? ['worker exited (-11)'] : [],
       // trash.py:240, in the core's words (app_service.py:618-619 joins them).
       trash: { deleted_count: library.deletedCount(), last_error: flags.has('trash-error') ? 'File changed since Trash was requested; left untouched' : '' },

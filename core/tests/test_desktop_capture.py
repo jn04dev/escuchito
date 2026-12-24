@@ -10,6 +10,7 @@ from escuchito_core.config import Paths
 from escuchito_core.db import open_db
 from escuchito_core.pipeline.sessions import SessionEngine
 from escuchito_core.supervisor import dispatch_capture_commands
+from tests._fake_sounddevice import FakeSoundDevice
 
 
 class _MicSource:
@@ -89,6 +90,24 @@ class DesktopCaptureTests(unittest.TestCase):
         self.assertEqual(dispatch_capture_commands(self.conn, controller), 2)
         marker = self.conn.execute("SELECT audio_offset_s FROM markers").fetchone()
         self.assertAlmostEqual(marker["audio_offset_s"], 2.0)
+
+    def test_mic_marker_lands_where_it_was_pressed_at_every_device_rate(self):
+        # ESC-1: the device's own frame count, read as 16 kHz, put 5:00 at 15:00 on a
+        # 48 kHz mic and at 13:47 on a 44.1 kHz one.
+        for rate in (48000, 44100, 16000):
+            with self.subTest(rate=rate), FakeSoundDevice(rate).installed() as sd:
+                controller = MicCaptureController(self.conn, self.paths, self.sessions)
+                controller.start_capture({"source": "mic"})
+                sd.deliver(300)
+                controller.add_marker()
+                sd.deliver(5)
+                controller.add_marker()
+                controller.stop_capture(None)
+                controller.end_session(None)
+                offsets = [row["audio_offset_s"] for row in self.conn.execute(
+                    "SELECT audio_offset_s FROM markers ORDER BY id DESC LIMIT 2")]
+                self.assertAlmostEqual(offsets[1], 300.0, delta=0.05)
+                self.assertAlmostEqual(offsets[0], 305.0, delta=0.05)
 
     def test_audited_device_marker_uses_device_clock_and_buzzes(self):
         runtime = _DeviceRuntime()

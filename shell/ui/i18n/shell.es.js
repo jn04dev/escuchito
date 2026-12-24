@@ -34,6 +34,8 @@ export default {
   transcriptionStoppedBody: 'Se detuvo de forma inesperada varias veces en la última hora. La grabación y el colgante siguen funcionando; las grabaciones nuevas esperan en la cola.',
   restartTranscription: 'Reiniciar la transcripción',
   restarting: 'Reiniciando…',
+  micStoppedTitle: 'El micrófono se detuvo.',
+  micStoppedBody: 'Dejó de enviar audio, así que la grabación terminó. El audio grabado antes se conserva. Revisa el micrófono y vuelve a grabar.',
   noModelTitle: 'No hay ningún modelo de voz instalado.',
   noModelBody: 'Las grabaciones se guardan y esperan en la cola hasta que se descargue el modelo.',
   downloadModel: 'Descargar el modelo…',
