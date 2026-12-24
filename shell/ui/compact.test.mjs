@@ -148,6 +148,12 @@ expected('successful retry proceeds to end_session', () => assert.deepEqual(rpcC
 commandEvent(nextCommandId - 1);
 await retryStop;
 
+// A recording that ended because the microphone stopped (ESC-2) says so until the next one.
+setStatus({...status, state: 'idle', session: null, mic_stopped: true});
+expected('a stopped microphone is an alert', () => assert.match(root.innerHTML, /role="alert">Microphone stopped\./));
+setStatus({...status, mic_stopped: false});
+expected('the alert goes with the next recording', () => assert.doesNotMatch(root.innerHTML, /Microphone stopped/));
+
 // Consent, onboarding, and pairing gates must prevent capture enqueueing locally.
 for (const gated of [
   {...status, state: 'idle', settings: {...status.settings, onboarding_complete: false, consent_accepted: true}},

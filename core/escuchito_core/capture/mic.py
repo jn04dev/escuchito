@@ -145,6 +145,16 @@ def query_input_devices() -> List[InputDevice]:
     return devices
 
 
+def refresh_input_devices() -> None:
+    """Make PortAudio read the devices again. It lists them once, when it starts, so after a
+    microphone goes away its default input is still the one that is gone. Call it with no
+    stream in use: restarting PortAudio closes every open stream."""
+    import sounddevice as sd
+
+    sd._terminate()
+    sd._initialize()
+
+
 # --------------------------------------------------------------------------- #
 # Pure DSP path (no device required; fully unit-testable)
 # --------------------------------------------------------------------------- #

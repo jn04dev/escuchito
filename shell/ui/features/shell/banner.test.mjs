@@ -31,6 +31,12 @@ test('transcription stopped comes from the status ENG-12 sets', () => {
   assert.deepEqual(ids({ status: { transcription_stopped: false, processes: { worker: false } } }), [], 'a worker between restarts is not yet stopped');
 });
 
+test('a microphone that stopped sending audio shows an alert until the next recording (ESC-2)', () => {
+  assert.deepEqual(ids({ status: { mic_stopped: true } }), ['mic-stopped']);
+  assert.deepEqual(ids({ status: { mic_stopped: false } }), []);
+  assert.equal(en.micStoppedTitle, 'Microphone stopped.');
+});
+
 test('the model check of health says whether no model is installed or it failed to load (MOD-6, row 17)', () => {
   assert.deepEqual(ids(model('warning')), ['no-model']);
   const [failed] = globalStates({ ...fine, ...model('error', 'The speech model failed to load (out of memory)') });

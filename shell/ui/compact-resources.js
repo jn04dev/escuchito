@@ -10,7 +10,7 @@ export const en = {
   noBridge: 'Native bridge unavailable', commandFailed: 'That action could not be completed.',
   recordingNeedsConsent: 'Accept consent in setup before recording.', local: 'On this Mac',
   available: 'Available', away: 'Not nearby', connecting: 'Connecting', attention: 'Needs attention', tapHint: 'Press the mark to record',
-  notPaired: 'Not paired', lastReading: 'Last reading', seconds: 's'
+  notPaired: 'Not paired', micStopped: 'Microphone stopped. The recording ended; its audio is kept.', lastReading: 'Last reading', seconds: 's'
 };
 export const es = {
   source: 'Fuente',
@@ -24,5 +24,5 @@ export const es = {
   noBridge: 'Puente nativo no disponible', commandFailed: 'No se pudo completar esa acción.',
   recordingNeedsConsent: 'Acepta el consentimiento antes de grabar.', local: 'En esta Mac',
   available: 'Disponible', away: 'No está cerca', connecting: 'Conectando', attention: 'Requiere atención', tapHint: 'Pulsa el símbolo para grabar',
-  notPaired: 'Sin vincular', lastReading: 'Última lectura', seconds: 's'
+  notPaired: 'Sin vincular', micStopped: 'El micrófono se detuvo. La grabación terminó; su audio se conserva.', lastReading: 'Última lectura', seconds: 's'
 };

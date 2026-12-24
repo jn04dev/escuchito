@@ -8,6 +8,8 @@
 //   transcription-stopped  status.transcription_stopped (ENG-12, W13 as it changes): the
 //                          worker exited unexpectedly a fourth time in an hour and is not
 //                          restarted. Action: restart, through processes.restart_worker.
+//   mic-stopped            status.mic_stopped: the last recording ended because the microphone
+//                          stopped sending audio and could not be reopened. The next one clears it.
 //   no-model               health's model check is `warning`: no usable model installed
 //                          (MOD-6); recordings stay queued. Action: the model's download.
 //   model-failed           health's model check is `error`: the file found was refused, or
@@ -28,6 +30,7 @@ export function globalStates({ coreStopped, status, health, storage, route, upda
   if (coreStopped) return [{ id: 'core-stopped', tone: 'danger' }];
   const states = [];
   if (status?.transcription_stopped === true) states.push({ id: 'transcription-stopped', tone: 'danger' });
+  if (status?.mic_stopped === true) states.push({ id: 'mic-stopped', tone: 'danger' });
   const model = health?.checks?.find(check => check.id === 'model');
   if (model?.status === 'warning') states.push({ id: 'no-model', tone: 'warning' });
   if (model?.status === 'error') states.push({ id: 'model-failed', tone: 'danger', detail: String(model.detail ?? '') });
@@ -47,6 +50,7 @@ export function globalStates({ coreStopped, status, health, storage, route, upda
 export const SHOWN = Object.freeze({
   'core-stopped': { icon: 'stopped', title: 'coreStoppedTitle', body: 'coreStoppedBody', action: ['retryConnection', 'retryCore'], alert: true },
   'transcription-stopped': { icon: 'stopped', title: 'transcriptionStoppedTitle', body: 'transcriptionStoppedBody', action: ['restartTranscription', 'restartTranscription'] },
+  'mic-stopped': { icon: 'stopped', title: 'micStoppedTitle', body: 'micStoppedBody', alert: true },
   'no-model': { icon: 'warning', title: 'noModelTitle', body: 'noModelBody', action: ['downloadModel', 'openModelSettings'] },
   'model-failed': { icon: 'stopped', title: 'modelFailedTitle', body: 'modelFailedBody', action: ['modelSettings', 'openModelSettings'] },
   'low-disk': { icon: 'disk', title: 'lowDiskTitle', body: 'lowDiskBody' },

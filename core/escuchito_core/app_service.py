@@ -286,6 +286,11 @@ class AppService:
                 "AND NOT EXISTS (SELECT 1 FROM segments g WHERE g.session_id=s.id "
                 "AND +g.status IN ('captured','transcribing','recording','failed','gated')) "
                 "ORDER BY s.id DESC LIMIT 50").fetchall()
+            # The last recording ended because the mic stopped delivering audio and could not be
+            # reopened (capture/controller.py `_recover_stalled_mic`). The next one clears it.
+            last = conn.execute("SELECT s.status, g.source, g.end_reason FROM sessions s JOIN segments g ON g.session_id=s.id "
+                "WHERE s.kind='live' ORDER BY s.id DESC, g.seq DESC LIMIT 1").fetchone()
+            mic_stopped = last is not None and last["status"] != "open" and (last["source"], last["end_reason"]) == ("mic", "source_failed")
             claim = read_claim(conn)
             nickname = get_display_name(conn, claim.address) if claim else None
             meta = dict(conn.execute("SELECT key,value FROM meta WHERE key IN (?,?,?,?,?,?,?,?,?,?,?)", (
@@ -303,6 +308,7 @@ class AppService:
             for role, proc in self.children.items():
                 if not self._running(proc): errors.append(f"{role} exited ({proc.returncode})")
             if self._claiming: errors.append("device claim in progress")
+            if mic_stopped: errors.append("Microphone stopped")
             presence = meta.get(_M_PRESENCE, "unknown")
             claimed_at = _parse_timestamp(meta.get(M_CLAIMED_AT))
             battery_at = _parse_timestamp(meta.get(M_BATTERY_UPDATED_AT))
@@ -382,7 +388,7 @@ class AppService:
                                "storage_health": meta.get(M_HEALTH),
                                "storage_staleness": meta.get(M_STALENESS)},
                     "processes": {k: self._running(v) for k, v in self.children.items()},
-                    "transcription_stopped": self.restarts.stopped,
+                    "transcription_stopped": self.restarts.stopped, "mic_stopped": mic_stopped,
                     "settings": self.settings.to_dict(), "errors": errors,
                     "trash": {"deleted_count": counts.deleted_count(conn),
                               "last_error": self._trash_error}, **self.recognition.snapshot(conn)}
