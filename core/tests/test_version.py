@@ -31,7 +31,7 @@ class VersionTests(unittest.TestCase):
         mod = _load_set_version()
         ok, versions = mod.check_versions(REPO_ROOT)
         self.assertTrue(ok, f"version mismatch across manifests: {versions}")
-        self.assertEqual(escuchito_core.__version__, "1.3.3")
+        self.assertEqual(escuchito_core.__version__, "1.3.4")
         self.assertIsNotNone(
             re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", escuchito_core.__version__),
             f"expected plain release version, got {escuchito_core.__version__!r}",
