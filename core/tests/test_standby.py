@@ -5,8 +5,7 @@ presence FSM, backoff loop, vitals poll, RTC-delta read, and the first-frame wat
 The fake is synchronous and scripted -- connect() returns a fixed bool, start_notify()
 either delivers a frame immediately (frame_on_subscribe) or stays silent -- so every
 transition and every timeout is exact, with no wall-clock sleeps: the reconnect and
-vitals-loop backoff are captured through the injectable ``_sleep`` seam, exactly as
-test_ble_reconnect.py's BackoffTest captures OmiBleSource._sleep.
+vitals-loop backoff are captured through the injectable ``_sleep`` seam.
 """
 import asyncio
 import json
@@ -999,6 +998,67 @@ class RiderAnnounceTest(StandbyTestBase):
 
         self.assertEqual(self.announced, [first, second])
         self.assertEqual(self.lost, 1)
+
+    async def test_stop_and_restart_capture_keeps_the_link_and_the_announcement(self):
+        """Ending capture leaves the link up for idle drains, and capture started again
+        on it streams without the riders being told of a new link."""
+        link = _FakeLink(frame_on_subscribe=True)
+        frames = []
+        mgr = self._mgr([link], frame_sink=frames.append)
+        self.assertTrue(await mgr._attempt_connect())
+
+        self.assertTrue(await mgr.request_capture())
+        await mgr.stop_capture()
+        self.assertEqual(link.stopped, [protocol.AUDIO_CHAR])
+        self.assertFalse(mgr.audio_subscribed)
+        self.assertTrue(mgr.connected)
+        self.assertFalse(link.disconnected)
+
+        frames.clear()
+        self.assertTrue(await mgr.request_capture())
+        self.assertEqual(mgr.state, CAPTURING)
+        self.assertTrue(link.emit_audio_frame(b"\x01\x00\x00AGAIN"))
+        self.assertEqual(frames, [b"\x00\x00\x00FRAME", b"\x01\x00\x00AGAIN"])
+        self.assertEqual(link.started, [protocol.AUDIO_CHAR] * 2)
+        self.assertEqual(self.announced, [link])
+        self.assertEqual(self.lost, 0)
+
+    async def test_drop_after_capture_stopped_reconnects_idle(self):
+        """A link that drops once capture has ended comes back in standby: the new link is
+        announced, and its audio is never subscribed."""
+        first = _FakeLink(frame_on_subscribe=True)
+        second = _FakeLink(frame_on_subscribe=True)
+        mgr = self._mgr([first, second])
+        task = asyncio.ensure_future(mgr.run())
+        try:
+            self.assertTrue(await _wait_until(lambda: self.announced == [first]))
+            self.assertTrue(await mgr.request_capture())
+            await mgr.stop_capture()
+
+            first.on_disconnect()
+            self.assertTrue(await _wait_until(lambda: self.announced == [first, second]))
+            self.assertEqual(self.lost, 1)
+            self.assertEqual(mgr.state, STANDBY)
+            self.assertFalse(mgr.audio_subscribed)
+            self.assertEqual(second.started, [])
+        finally:
+            await mgr.stop()
+            await asyncio.wait_for(task, timeout=3.0)
+
+    async def test_raising_disconnect_still_retires_the_announcement_once(self):
+        link = _FakeLink()
+        mgr = self._mgr([link])
+        await mgr._attempt_connect()
+
+        async def _boom():
+            raise RuntimeError("link dropped during disconnect")
+
+        link.disconnect = _boom
+        await mgr._teardown_link("ble_disconnect")
+        await mgr._teardown_link("again")
+        self.assertEqual(self.announced, [link])
+        self.assertEqual(self.lost, 1)
+        self.assertEqual(mgr.state, OUT_OF_RANGE)
 
     async def test_raising_rider_does_not_break_the_link_loop(self):
         def _boom(_link):

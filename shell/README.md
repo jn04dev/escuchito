@@ -6,7 +6,7 @@ Talks to the core over line-delimited JSON-RPC 2.0 on stdio. Zero listening sock
 
 The UI lives in `ui/` and is plain HTML, CSS, and ES modules with no npm runtime dependencies. `ui/index.html` is the Tauri entry point. It calls the thin native bridge through `window.__TAURI__.core.invoke` and listens for `core-event`; the core remains authoritative for capture, settings, queue state, transcript metadata, and health results.
 
-For a browser-only syntax and translation check, run `node shell/ui/lint.mjs`. A missing native bridge is rendered as a connection error. The UI never fabricates capture, model benchmark, transcript, or health success.
+For a browser-only syntax and translation check, run `node shell/ui/lint.mjs`. A missing native bridge is rendered as a connection error. The UI never fabricates capture, transcript, or health success.
 
 The UI owns presentation only: direction-C recording controls, explicit mic/Omi source selection, recent transcript actions, import drop zone, queue state, settings, Health Check, and the resumable bilingual first-run wizard. Rust owns native pickers, reveal, drag-drop forwarding, process transport, and packaging.
 
