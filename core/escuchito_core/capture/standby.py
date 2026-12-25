@@ -13,14 +13,14 @@ since the Slice B ownership ruling (2026-07-27), it is the SOLE OWNER of the one
 client for the whole daemon lifetime in range. Production wires ``omi_link.BleakOmiLink``
 into the ``BleLink`` seam below; the drain orchestrator, the button listener and the
 haptics writer are RIDERS that receive that live client through the announce hooks
-(``on_client_announced`` / ``on_client_lost``). ``OmiBleSource.events()`` is retired from
-the production path -- the handoff model this docstring used to describe cannot work,
-because the CV1 stops advertising while connected and every handoff gap is both an audio
-hole and a flash-write window. To keep this module fully unit-testable with no bleak
-import, the manager only ever drives the thin injected ``BleLink`` Protocol: production
-wires a bleak-backed adapter into it; tests inject a deterministic fake. This mirrors how
-``supervisor`` keeps its ``CaptureController`` behind a Protocol and how V1's
-SyncOrchestrator took its StorageSync/rtc seams injectable.
+(``on_client_announced`` / ``on_client_lost``). Handing the link to a second owner for
+capture cannot work, because the CV1 stops advertising while connected and every handoff
+gap is both an audio hole and a flash-write window. To keep this module fully
+unit-testable with no bleak import, the manager only ever drives the thin injected
+``BleLink`` Protocol: production wires a bleak-backed adapter into it; tests inject a
+deterministic fake. This mirrors how ``supervisor`` keeps its ``CaptureController``
+behind a Protocol and how V1's SyncOrchestrator took its StorageSync/rtc seams
+injectable.
 
 TWO ADDITIVE SEAMS support that ownership without touching the FSM:
   - ``frame_sink``: the per-attempt audio notify callback forwards every payload to a
@@ -124,7 +124,7 @@ _M_DETACHED_BLE = "standby.detached_ble_ops"
 
 # Retained-detached-op count past which the condition is escalated to ERROR.
 # THIS IS AN ALARM, NOT A LIMIT: see _retain_detached_ble_task for why past-threshold
-# tasks stay retained (contrast asr._probe_process.MAX_ABANDONED_LAUNCHES, a hard cap).
+# tasks stay retained.
 DETACHED_BLE_TASKS_ALARM_THRESHOLD = 16
 
 # event kinds written to the events table (no CHECK constraint on kind in schema).

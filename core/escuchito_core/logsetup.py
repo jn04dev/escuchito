@@ -48,19 +48,12 @@ FOUR CHOICES HERE ARE DELIBERATE.
    CLI one, so it was absent from precisely the path an operator uses when the daemon is
    down.
 
-   **Two honest limits on that claim, because as first written it was false.** (a) The
+   **One honest limit on that claim, because as first written it was false.** The
    frozen binary is the intended packaging and DOES NOT EXIST YET -- there is no
    PyInstaller spec, no ``pyproject.toml``, no ``console_scripts``; RUNBOOK.md still reads
    "TODO: PyInstaller onedir of the core". Today the only entry is ``__main__.py`` ->
    ``cli.main``, so the claim holds by accident of there being nothing else, and task 41
-   must be WRITTEN to preserve it rather than assumed to. (b) ``asr/_probe_process.py``
-   already spawns children via ``multiprocessing.get_context("spawn")``, and a spawned
-   child inherits no handlers. It calls ``backend.load()`` / ``backend.transcribe()``,
-   which is where ``mlx_backend``'s INFO lines live, so those records vanish. Nothing in
-   ``escuchito_core`` calls the benchmark today, so this is latent; it goes live the moment
-   first-run calibration is wired, and the fix then is a ``QueueHandler`` to the parent
-   rather than a second ``install`` in the child (two processes must not append to one
-   role file -- see ``logfile_for``).
+   must be WRITTEN to preserve it rather than assumed to.
 
 3. **A bad ``ESCUCHITO_LOG_LEVEL`` warns and falls back; it does not raise.** ``config``
    hard-fails on a malformed ``config.toml`` because a typo there silently redirects

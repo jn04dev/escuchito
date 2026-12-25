@@ -539,8 +539,8 @@ def _install_logging(role: str) -> None:
     rather than a shortcut: one call here cannot be half-wired the way three calls in the
     individual ``run_*`` functions could, which is L17 in this project's lessons (a
     connect-time guard present on the daemon path and absent on the CLI one). See
-    ``logsetup``'s choice 2 for the two honest limits on that claim -- the frozen binary
-    does not exist yet, and ``asr/_probe_process`` spawns children that inherit no handlers.
+    ``logsetup``'s choice 2 for the honest limit on that claim -- the frozen binary does
+    not exist yet.
 
     Only ``ConfigError`` is caught, and only to keep a configuration fault from surfacing as
     a logging failure. Nothing is silently absorbed: ``main`` catches the same error around

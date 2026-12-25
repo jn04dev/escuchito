@@ -250,7 +250,7 @@ class SyncOrchestrator:
     # -- connection lifecycle (sync callbacks from the capture layer) ---------
 
     def set_client(self, client) -> None:
-        """OmiBleSource.on_client sink: a live client, or None on teardown.
+        """Link announce/lost sink: a live client, or None on teardown.
 
         A new client resets the per-connection policy and schedules the connect sequence +
         auto-drain. None drops the reference and the identity that came with it: the next

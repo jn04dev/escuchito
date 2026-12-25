@@ -3,7 +3,7 @@
 A faithful port of omi-scribe V1's `omi_scribe/device_control/` (protocol + button FSM +
 haptic writer), rehomed under the V2 capture package with only intra-package import changes,
 mirroring how task 19 rehomed the BLE modules. Everything here is pure logic over an injected
-BleakClient; the daemon assembles it ABOVE the CaptureSource seam (D-6), so nothing in the
+BleakClient; the daemon assembles it ABOVE the capture link (D-6), so nothing in the
 capture/transcribe pipeline learns about buttons.
 
 FR-8's pending-capture-start (V1 SAT-10c) is superseded by FR-56 (capture and drain run
